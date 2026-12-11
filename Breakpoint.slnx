@@ -5,4 +5,7 @@
     <Project Path="src/Breakpoint.Contracts/Breakpoint.Contracts.csproj" />
     <Project Path="src/Breakpoint.Engine/Breakpoint.Engine.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Breakpoint.Api.IntegrationTests/Breakpoint.Api.IntegrationTests.csproj" />
+  </Folder>
 </Solution>
