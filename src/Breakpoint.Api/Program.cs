@@ -69,6 +69,6 @@ app.MapFallback("/api/{**path}", () => Results.Problem(statusCode: StatusCodes.S
 // Client-side routes (/projects/..., /runs/...) are served the SPA shell.
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
-await app.SeedIdentityAsync();
+await app.SeedAsync();
 
 await app.RunAsync();

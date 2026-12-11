@@ -44,6 +44,9 @@ dotnet ef database update --project src/Slowshop.Api --connection "$SHOP"
 # 4. Dev accounts (Development only): admin@breakpoint.local (Admin) and user@breakpoint.local (User)
 #    are created at startup with this password. Registration is closed; admins create other users.
 dotnet user-secrets set DevSeed:Password '<12+ chars, upper, lower, digit, symbol>' --project src/Breakpoint.Api
+#    user@ also gets a "Demo" project with the local Slowshop as a target and a sample scenario.
+#    For "Verify now" to succeed locally, Slowshop must publish the seeded token:
+dotnet user-secrets set Verification:Token bpv_dev-seed --project src/Slowshop.Api
 
 # 5. Run
 dotnet run --project src/Breakpoint.Api --launch-profile https   # http://localhost:5101
