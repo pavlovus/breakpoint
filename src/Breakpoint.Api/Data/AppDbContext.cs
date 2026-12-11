@@ -18,6 +18,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<Target> Targets => Set<Target>();
 
+    public DbSet<Scenario> Scenarios => Set<Scenario>();
+
     /// <summary>
     /// Read by the query filters on every query. EF Core parameterizes a DbContext member, so the
     /// compiled model is shared while each context instance filters by its own caller.
@@ -35,5 +37,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         // Admin access is never implicit: admin endpoints call IgnoreQueryFilters([OwnerFilter]).
         builder.Entity<Project>().HasQueryFilter(OwnerFilter, p => p.OwnerId == CurrentUserId);
         builder.Entity<Target>().HasQueryFilter(OwnerFilter, t => t.Project.OwnerId == CurrentUserId);
+        builder.Entity<Scenario>().HasQueryFilter(OwnerFilter, s => s.Project.OwnerId == CurrentUserId);
     }
 }
