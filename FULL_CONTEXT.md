@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.1 — 2026-12-09. No application code exists yet. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.2 — 2026-12-11. Day 0 repo scaffolding done (§19.1); no application code yet. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -314,7 +314,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 **Backend (.NET 10 LTS)**
 - ASP.NET Core 10: controllers, ProblemDetails, rate limiting, antiforgery, health checks, `Microsoft.AspNetCore.OpenApi`, **SignalR** (built in)
 - `Microsoft.AspNetCore.Identity.EntityFrameworkCore`
-- `Microsoft.EntityFrameworkCore.SqlServer`, `Microsoft.EntityFrameworkCore.Design` (+ `dotnet-ef`)
+- `Microsoft.EntityFrameworkCore.SqlServer`, `Microsoft.EntityFrameworkCore.Design` (+ `dotnet-ef` as a **local tool** pinned in `.config/dotnet-tools.json`; run `dotnet tool restore`, ADR-029)
 - `Azure.Identity`, `Azure.Storage.Blobs`, `Azure.Extensions.AspNetCore.DataProtection.Blobs` (+ `.Keys` for Key Vault key wrapping, SHOULD) — **verify package names for .NET 10**
 - `Azure.Monitor.OpenTelemetry.AspNetCore` (control plane, Slowshop); `Azure.Monitor.OpenTelemetry.Exporter` (agent, SHOULD)
 - `Microsoft.Extensions.Hosting` / `Microsoft.Extensions.Hosting.Systemd` (agent as systemd service: `UseSystemd()`)
@@ -342,7 +342,8 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 ### 6.4 Repository layout
 
 ```
-/FULL_CONTEXT.md  /CLAUDE.md  /README.md  /Directory.Build.props  /.editorconfig  /Breakpoint.sln
+/FULL_CONTEXT.md  /CLAUDE.md  /README.md  /Directory.Build.props  /.editorconfig  /.gitattributes  /global.json  /Breakpoint.sln
+/.config/dotnet-tools.json        # local tools (dotnet-ef)
 /src
   Breakpoint.Api/                 # control plane
     Features/                     # vertical slices
@@ -719,7 +720,7 @@ The VM is the **load generator**. Linux work here is real: a long-running networ
 
 ### 15.1 Setup checklist
 - [x] Organization + project (`pavlovus7002`), service connection `azure-coursesmith-prod` with workload identity federation (2026-12-08).
-- [ ] Repo: **GitHub (public, for portfolio)** connected to Azure Pipelines via the GitHub app, *or* Azure Repos mirrored to GitHub — decide on Day 0 (ADR-010).
+- [x] Repo: **GitHub `pavlovus/breakpoint` (public)**, branch `main` (ADR-010). [ ] Connect it to Azure Pipelines via the GitHub app (M1, T1.4).
 - [~] Parallelism: free grant shown but unverified → run a trivial pipeline first; if it fails with "No hosted parallelism has been purchased or granted", submit the request form and use a self-hosted agent meanwhile.
 - [ ] Environments: `production` (approval: me), `agents` (VM resource `vm-bp-agent-01`).
 - [ ] Secret variables: `BreakpointCiToken`, `SlowshopVerificationToken` (or Key Vault-linked variable group).
@@ -820,10 +821,11 @@ Rules: tests assert behaviour, not implementation details; no mocking of EF — 
 Daily constraint: keep 1–2 h/day for interview preparation (Bitville second interview **Wed 16.12 11:00**, Kansakoulukatu 3). Check calendar for other calls.
 
 ### 19.1 Day 0 — Wed 9.12 evening / Thu 10.12 morning
-- [ ] Read this file once fully; note questions in §24.
-- [ ] Decide ADR-010 (GitHub public + Azure Pipelines recommended); create repo `breakpoint`; add `FULL_CONTEXT.md`, `CLAUDE.md`, `.gitignore`, `.editorconfig`, `Directory.Build.props`.
+- [x] Read this file once fully; note questions in §24.
+- [x] Decide ADR-010 (GitHub public + Azure Pipelines); repo `pavlovus/breakpoint`; added `FULL_CONTEXT.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes`, `.editorconfig`, `Directory.Build.props`, `global.json`, `.config/dotnet-tools.json` (2026-12-11).
 - [x] SSH key: existing `~/.ssh/id_ed25519` on my MacBook is used (public part registered on the VM; private key never leaves the laptop).
-- [ ] Local tools: .NET 10 SDK, Node LTS, Docker, Azure CLI, `dotnet-ef`, Git. Check `dotnet --info`, machine architecture (SQL Server container is x64).
+- [~] Local tools: .NET 10 SDK, Node LTS, Docker, Azure CLI, `dotnet-ef`, Git. Check `dotnet --info`, machine architecture (SQL Server container is x64).
+  - 2026-12-11 check: MacBook **arm64**; Node 24.10 / npm 11.6 ✅; Azure CLI 2.94 ✅; Docker 29.4 installed (daemon must be running); **only .NET SDK 11.0.101 installed** — `global.json` requires the 10.0 SDK → `brew install --cask dotnet-sdk@10` (side by side); then `dotnet tool restore` for `dotnet-ef` 10.0.16.
 - [x] Azure infrastructure provisioned (§13.6), SSH key registered on the VM.
 - [ ] Test SSH: `ssh azureuser@57.174.224.32` (start the VM first if it was auto-shut down).
 
@@ -870,7 +872,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Milestone | Status | Notes / date |
 |---|---|---|
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
-| Day 0 (repo, local tools) | ☐ | |
+| Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; .NET 10 SDK + SSH test pending |
 | M1 Walking skeleton | ☐ | |
 | M2 Accounts/targets/scenarios | ☐ | |
 | M3 Engine + agent + lifecycle | ☐ | |
@@ -977,8 +979,9 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-007 | 2026-12-08 | SQL table as the job queue (runs) with atomic claim | Service Bus / Storage Queue | one agent, low volume; fewer resources/costs |
 | ADR-008 | 2026-12-08 | Managed identity for SQL/Blob/Key Vault | connection strings with passwords | no secrets to rotate or leak |
 | ADR-009 | 2026-12-08 | Bicep for IaC | Terraform; portal | Azure-native, no state file. *See ADR-018 for timing.* |
-| ADR-010 | TBD | Repo hosting: GitHub (public) + Azure Pipelines **or** Azure Repos | — | decide on Day 0 |
+| ADR-010 | 2026-12-11 | Repo hosting: **GitHub `pavlovus/breakpoint` (public)** + Azure Pipelines via the GitHub app | Azure Repos (mirrored to GitHub) | public portfolio link without mirroring; GitHub secret scanning; Azure DevOps still demonstrated through Pipelines, Environments and approvals |
 | ADR-012 | 2026-12-08 | .NET 10 LTS | .NET 11 (STS) | LTS support; App Service Linux supports .NET 10 |
+| ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
 | ADR-016 | 2026-12-08 | DevOps → Azure via workload identity federation, scoped to the RG, not authorized for all pipelines | SP with secret; subscription scope | no secret; small blast radius; explicit pipeline authorization |
@@ -1029,9 +1032,9 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 - [ ] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? If not → `Active Directory Managed Identity`.
 - [ ] Hosted parallelism really runs (first pipeline).
 - [ ] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README.
-- [ ] GitHub vs Azure Repos (ADR-010).
+- [x] GitHub vs Azure Repos → GitHub public (ADR-010).
 - [ ] Product name "Breakpoint" — conflicts with existing products? (working title)
-- [ ] OS/architecture of my laptop (SQL Server container is x64).
+- [x] OS/architecture of my laptop → macOS **arm64** (Apple Silicon). The `mcr.microsoft.com/mssql/server` image is x64-only → runs under Rosetta emulation in Docker Desktop (enable "Use Rosetta for x86_64/amd64 emulation"). Verify `Testcontainers.MsSql` works in M2; fallback: integration tests run only in CI (hosted Ubuntu x64).
 
 ---
 
