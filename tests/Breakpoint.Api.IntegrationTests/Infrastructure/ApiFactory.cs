@@ -4,12 +4,16 @@ using Breakpoint.Api.Data.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Breakpoint.Api.IntegrationTests.Infrastructure;
 
 /// <summary>The real API in memory, pointed at the given database.</summary>
-public sealed class ApiFactory(string connectionString, IReadOnlyDictionary<string, string?>? settings = null)
+public sealed class ApiFactory(
+    string connectionString,
+    IReadOnlyDictionary<string, string?>? settings = null,
+    Action<IServiceCollection>? services = null)
     : WebApplicationFactory<Program>
 {
     /// <summary>Meets the Identity password policy (12+ chars, upper, lower, digit, symbol).</summary>
@@ -23,7 +27,21 @@ public sealed class ApiFactory(string connectionString, IReadOnlyDictionary<stri
         {
             builder.UseSetting(key, value);
         }
+
+        if (services is not null)
+        {
+            builder.ConfigureTestServices(services);
+        }
     }
+
+    /// <summary>Settings that let the API reach a <see cref="FakeTargetServer"/> on loopback over http.</summary>
+    public static Dictionary<string, string?> LocalTargetSettings(int port, bool allowLoopback = true) => new()
+    {
+        ["Targets:AllowHttp"] = "true",
+        ["Targets:AllowLoopback"] = allowLoopback ? "true" : "false",
+        ["Targets:AllowedPorts:0"] = "443",
+        ["Targets:AllowedPorts:1"] = port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
 
     /// <summary>
     /// A client that behaves like the SPA: keeps cookies and copies <c>XSRF-TOKEN</c> into the
