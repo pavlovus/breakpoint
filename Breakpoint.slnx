@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Breakpoint.Agent/Breakpoint.Agent.csproj" />
+    <Project Path="src/Breakpoint.Contracts/Breakpoint.Contracts.csproj" />
+    <Project Path="src/Breakpoint.Engine/Breakpoint.Engine.csproj" />
+  </Folder>
+</Solution>

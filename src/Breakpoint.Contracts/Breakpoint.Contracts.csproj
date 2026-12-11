@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- DTOs of the agent protocol + scenario model, shared by Api and Agent (filled in M2/M3). -->
+</Project>
