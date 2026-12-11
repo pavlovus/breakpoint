@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.2 — 2026-12-11. Day 0 repo scaffolding done (§19.1); no application code yet. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.3 — 2026-12-11. M1 code complete (control plane skeleton, Slowshop, SPA skeleton, pipeline YAML); first deployment pending (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -323,11 +323,12 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 - `Scalar.AspNetCore` (dev-only API UI)
 
 **Tests**
-- xUnit, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.MsSql`; plain xUnit asserts *or* FluentAssertions (check license of the current version first — pick one, be consistent).
+- **xunit.v3** on **Microsoft.Testing.Platform** (`global.json` `test.runner`; .NET 10 SDK no longer runs xunit.v3 through VSTest), `Microsoft.Testing.Extensions.CodeCoverage`, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.MsSql`; **plain xUnit asserts** (FluentAssertions 8 is commercially licensed) — ADR-030.
+- All NuGet versions pinned centrally in `Directory.Packages.props` (Central Package Management).
 - Agent/engine tests against an in-process Kestrel test server with controllable latency/status (`TestTargetServer`).
 
 **Frontend**
-- Node 22/24 LTS, React 19, TypeScript (strict), Vite
+- Node 22/24 LTS, React 19, TypeScript 7 (strict + `noUncheckedIndexedAccess`), Vite 8, **oxlint** (the Vite template's linter; ESLint not used) — ADR-030
 - React Router, TanStack Query, React Hook Form + Zod, Tailwind CSS
 - `@microsoft/signalr`
 - Recharts (live charts at 1 point/s × ≤ 600 s is well within its limits; switch to uPlot only if measured slow → ADR)
@@ -342,7 +343,9 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 ### 6.4 Repository layout
 
 ```
-/FULL_CONTEXT.md  /CLAUDE.md  /README.md  /Directory.Build.props  /.editorconfig  /.gitattributes  /global.json  /Breakpoint.sln
+/FULL_CONTEXT.md  /CLAUDE.md  /README.md  /Directory.Build.props  /Directory.Packages.props  /.editorconfig  /.gitattributes  /global.json
+/Breakpoint.slnx                  # XML solution format, the .NET 10 SDK default
+/compose.yaml  /.env.example      # local SQL Server (Azurite added when Blob is used)
 /.config/dotnet-tools.json        # local tools (dotnet-ef)
 /src
   Breakpoint.Api/                 # control plane
@@ -350,7 +353,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
       Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Ci/  Agents/  Admin/
     Hubs/RunsHub.cs
     Background/RunWatchdog.cs  Background/VerificationExpiry.cs
-    Data/AppDbContext.cs  Data/Configurations/  Data/Migrations/
+    Data/AppDbContext.cs  Data/Entities/  Data/Configurations/  Data/Migrations/  Data/DesignTimeDbContextFactory.cs
     Infrastructure/               # auth handlers (CI token, agent key), options, telemetry
     Program.cs
   Breakpoint.Contracts/           # DTOs of the agent protocol + scenario model (shared Api ↔ Agent)
@@ -363,6 +366,8 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   Breakpoint.Engine.Tests/        # histogram, aggregator, scheduler math, AddressGuard table tests, CapacityAnalyzer
   Breakpoint.Agent.Tests/         # executor vs TestTargetServer (accuracy, timeouts, cancellation, caps)
   Breakpoint.Api.IntegrationTests/ # auth, isolation, verification, run lifecycle, CI tokens, watchdog, ingestion idempotency
+  Slowshop.Api.IntegrationTests/  # endpoints, regression parity (same data, only slower), verification file
+  # Test projects are created together with their first test (Engine.Tests in M2, Agent.Tests in M3).
 /pipelines
   azure-pipelines.yml  templates/perf-gate.yml
 /deploy/vm
@@ -607,7 +612,7 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 | SQL DB | `slowshop` | same settings as `breakpoint` |
 | SQL firewall | `AllowAzureServices` (0.0.0.0); **`AllowPavloLaptop` = 88.148.151.79** | update the laptop rule when my public IP changes (`az sql server firewall-rule update ... -n AllowPavloLaptop`) |
 | App Service plan | `asp-coursesmith-prod` | Linux B1 — control plane only |
-| Web App | **`app-breakpoint-pv7002.azurewebsites.net`** | `DOTNETCORE:10.0`, https-only, FTPS disabled, min TLS 1.2, HTTP/2, **WebSockets on**, Always On; system MI principalId **`a1bca2ce-fbdc-4e75-bfeb-08ad9100db47`**; health check path **not set yet** (§13.7) |
+| Web App | **`app-breakpoint-pv7002.azurewebsites.net`** | `DOTNETCORE:10.0`, https-only, FTPS disabled, min TLS 1.2, HTTP/2, **WebSockets on**, Always On; system MI principalId **`a1bca2ce-fbdc-4e75-bfeb-08ad9100db47`**; health check path **not set yet** → `/health/live` (§13.7, ADR-031) |
 | App Service plan | `asp-slowshop-prod` | Linux B1 — Slowshop only |
 | Web App | **`app-slowshop-pv7002.azurewebsites.net`** | same hardening (no WebSockets needed); system MI principalId **`d4277b72-c667-43d4-81b1-bd73942f5d3d`** |
 | Key Vault | `kv-coursesmith-pv7002` (`https://kv-coursesmith-pv7002.vault.azure.net/`) | RBAC |
@@ -667,7 +672,7 @@ az role assignment create --assignee-object-id <mi> --assignee-principal-type Se
 ```
 
 ### 13.7 Remaining infrastructure tasks
-- [ ] **M1:** set App Service health check path `/health/ready` on both web apps **after** the first deployment (setting it before code exists only produces failing probes).
+- [ ] **M1:** set App Service health check path **`/health/live`** on both web apps **after** the first deployment (ADR-031: probing `/health/ready` every minute would keep the free serverless DBs awake 24/7): `az webapp config set -g rg-coursesmith-prod -n <app> --generic-configurations '{"healthCheckPath": "/health/live"}'`.
 - [ ] **M1:** Slowshop `Verification__Token` — after creating the Slowshop target in Breakpoint, store the generated token as Key Vault secret `slowshop-verification-token` and reference it: `Verification__Token=@Microsoft.KeyVault(SecretUri=...)`.
 - [ ] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)**.
 - [ ] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval.
@@ -759,14 +764,14 @@ Triggers: PR → `Build` only; `main` → all stages.
 - Slowshop under load: sampling explicitly configured (e.g. 10 %) so a test doesn't exceed the 0.1 GB/day cap; documented in `docs/slowshop-bottlenecks.md`.
 
 ### 16.2 Health checks
-- `/health/live` (process), `/health/ready` (SQL with short timeout; Blob). Minimal body publicly.
-- App Service health check on `/health/ready` for both apps.
+- `/health/live` (process only), `/health/ready` (SQL with 5 s timeout; Blob once Data Protection uses it). Minimal body publicly.
+- App Service health check on **`/health/live`** for both apps; `/health/ready` is called only by the pipeline smoke test and manual checks (ADR-031).
 
 ### 16.3 Alerts
 1. **Agent offline**: no heartbeat > 5 min (log/metric alert on `agent.heartbeat.lag_s` or a scheduled KQL query) → email. *(MUST)*
 2. Control plane HTTP 5xx > 5 in 5 min. *(MUST)*
 3. Run failed with `AgentLost` (custom metric) → email. *(SHOULD)*
-4. Availability test on `/health/ready` of the control plane. *(SHOULD)*
+4. Availability test on `/health/live` of the control plane (not `/ready`, ADR-031). *(SHOULD)*
 5. Budget alerts. *(when Cost Management is available)*
 
 ### 16.4 KQL pack (`docs/kql/`)
@@ -873,7 +878,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 |---|---|---|
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
 | Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; .NET 10 SDK + SSH test pending |
-| M1 Walking skeleton | ☐ | |
+| M1 Walking skeleton | 🟡 | 2026-12-11: T1.1–T1.3 done + pipeline YAML (T1.4); 24 .NET + 3 web tests green; local E2E OK. Pending (manual): create the Azure DevOps pipeline from `pipelines/azure-pipelines.yml`, first run, health check path, App Insights check |
 | M2 Accounts/targets/scenarios | ☐ | |
 | M3 Engine + agent + lifecycle | ☐ | |
 | M4 Live view + report | ☐ | |
@@ -981,6 +986,8 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-009 | 2026-12-08 | Bicep for IaC | Terraform; portal | Azure-native, no state file. *See ADR-018 for timing.* |
 | ADR-010 | 2026-12-11 | Repo hosting: **GitHub `pavlovus/breakpoint` (public)** + Azure Pipelines via the GitHub app | Azure Repos (mirrored to GitHub) | public portfolio link without mirroring; GitHub secret scanning; Azure DevOps still demonstrated through Pipelines, Environments and approvals |
 | ADR-012 | 2026-12-08 | .NET 10 LTS | .NET 11 (STS) | LTS support; App Service Linux supports .NET 10 |
+| ADR-030 | 2026-12-11 | Test & tooling stack: xunit.v3 on Microsoft.Testing.Platform, plain xUnit asserts, Central Package Management, oxlint for the SPA | xUnit v2 + VSTest; FluentAssertions; ESLint | xunit.v3 is current and .NET 10's `dotnet test` requires MTP for it; FluentAssertions 8 needs a commercial license; CPM keeps EF/ASP.NET versions identical across Api and Slowshop; oxlint is what the current Vite template ships |
+| ADR-031 | 2026-12-11 | App Service health probe and availability test use `/health/live` (no DB); `/health/ready` (SQL) only for the pipeline smoke test | probe `/health/ready` (§16.2 v1.2) | the probe runs every minute: a SQL check would keep the free serverless DBs from auto-pausing and burn the free vCore-seconds (§7.2); a paused DB is not a reason to recycle the instance |
 | ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
