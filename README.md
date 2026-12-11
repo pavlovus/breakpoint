@@ -41,7 +41,11 @@ dotnet tool restore
 dotnet ef database update --project src/Breakpoint.Api --connection "$BP"
 dotnet ef database update --project src/Slowshop.Api --connection "$SHOP"
 
-# 4. Run
+# 4. Dev accounts (Development only): admin@breakpoint.local (Admin) and user@breakpoint.local (User)
+#    are created at startup with this password. Registration is closed; admins create other users.
+dotnet user-secrets set DevSeed:Password '<12+ chars, upper, lower, digit, symbol>' --project src/Breakpoint.Api
+
+# 5. Run
 dotnet run --project src/Breakpoint.Api --launch-profile https   # http://localhost:5101
 dotnet run --project src/Slowshop.Api                            # http://localhost:5201
 cd web && npm ci && npm run dev                                  # http://localhost:5173 (proxies /api)
