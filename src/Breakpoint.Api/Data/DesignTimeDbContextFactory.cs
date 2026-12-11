@@ -1,3 +1,4 @@
+using Breakpoint.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -10,5 +11,5 @@ namespace Breakpoint.Api.Data;
 internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
 {
     public AppDbContext CreateDbContext(string[] args) =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer().Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer().Options, NoCurrentUser.Instance);
 }

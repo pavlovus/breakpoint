@@ -12,6 +12,10 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     // Retries cover transient Azure SQL errors, including "database is resuming" on the free serverless tier.
     options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
 
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+builder.Services.AddSingleton(TimeProvider.System);
+
 builder.Services.AddControllers(options =>
     // Every unsafe (POST/PUT/PATCH/DELETE) action validates the antiforgery header (FR-01 AC3).
     // Agent and CI controllers opt out with [IgnoreAntiforgeryToken]: they use bearer schemes, not cookies.

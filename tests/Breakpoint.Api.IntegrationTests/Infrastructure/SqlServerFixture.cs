@@ -1,4 +1,5 @@
 using Breakpoint.Api.Data;
+using Breakpoint.Api.Infrastructure;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.MsSql;
@@ -26,7 +27,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         }.ConnectionString;
 
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;
-        await using var db = new AppDbContext(options);
+        await using var db = new AppDbContext(options, NoCurrentUser.Instance);
         await db.Database.MigrateAsync();
     }
 
