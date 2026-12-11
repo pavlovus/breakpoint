@@ -8,5 +8,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Breakpoint.Api.IntegrationTests/Breakpoint.Api.IntegrationTests.csproj" />
+    <Project Path="tests/Slowshop.Api.IntegrationTests/Slowshop.Api.IntegrationTests.csproj" />
   </Folder>
 </Solution>
