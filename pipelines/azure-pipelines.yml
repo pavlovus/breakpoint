@@ -1,0 +1,185 @@
+# Breakpoint CI/CD (FULL_CONTEXT §15). PR → Build only; main → Build + Deploy.
+# Later milestones add: DeployAgent (M5, Environment "agents" VM resource) and PerfGate (M5).
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+variables:
+  buildConfiguration: Release
+  azureSubscription: azure-coursesmith-prod
+  sqlServer: sql-coursesmith-pv7002.database.windows.net
+  apiAppName: app-breakpoint-pv7002
+  slowshopAppName: app-slowshop-pv7002
+
+stages:
+  - stage: Build
+    jobs:
+      - job: Build
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: UseDotNet@2
+            displayName: Install .NET SDK from global.json
+            inputs:
+              packageType: sdk
+              useGlobalJson: true
+
+          - task: NodeTool@0
+            displayName: Install Node 24
+            inputs:
+              versionSpec: 24.x
+
+          # --- SPA first: the build output lands in Breakpoint.Api/wwwroot and is published with the API.
+          - script: npm ci
+            displayName: npm ci
+            workingDirectory: web
+          - script: npm run lint && npm run typecheck && npm test && npm run build
+            displayName: Web lint, typecheck, test, build
+            workingDirectory: web
+          - script: npm audit --audit-level=high
+            displayName: npm audit (high+)
+            workingDirectory: web
+
+          # --- .NET (warnings are errors; NuGet audit warnings on restore fail the build too)
+          - script: dotnet tool restore
+            displayName: Restore local tools (dotnet-ef)
+          - script: dotnet restore Breakpoint.slnx
+            displayName: dotnet restore
+          - script: dotnet build Breakpoint.slnx -c $(buildConfiguration) --no-restore
+            displayName: dotnet build
+          - script: |
+              set -euo pipefail
+              dotnet list Breakpoint.slnx package --vulnerable --include-transitive | tee vulnerable.txt
+              if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
+            displayName: Check vulnerable NuGet packages
+
+          # Integration tests start SQL Server containers (Docker is available on hosted Ubuntu agents).
+          - script: >
+              dotnet test --solution Breakpoint.slnx -c $(buildConfiguration) --no-build
+              --results-directory $(Agent.TempDirectory)/TestResults
+              --report-xunit-trx
+              --coverage --coverage-output-format cobertura
+            displayName: dotnet test
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: $(Agent.TempDirectory)/TestResults/**/*.trx
+              failTaskOnMissingResultsFile: true
+          - task: PublishCodeCoverageResults@2
+            displayName: Publish code coverage
+            condition: succeededOrFailed()
+            inputs:
+              summaryFileLocation: $(Agent.TempDirectory)/TestResults/**/*.cobertura.xml
+
+          # --- Deployables
+          - script: |
+              set -euo pipefail
+              dotnet publish src/Breakpoint.Api -c $(buildConfiguration) --no-build -o $(Build.ArtifactStagingDirectory)/api
+              dotnet publish src/Slowshop.Api -c $(buildConfiguration) --no-build -o $(Build.ArtifactStagingDirectory)/slowshop
+              test -f $(Build.ArtifactStagingDirectory)/api/wwwroot/index.html  # SPA must be inside the API package
+            displayName: dotnet publish
+          - task: ArchiveFiles@2
+            displayName: Zip API
+            inputs:
+              rootFolderOrFile: $(Build.ArtifactStagingDirectory)/api
+              includeRootFolder: false
+              archiveFile: $(Build.ArtifactStagingDirectory)/drop/api.zip
+          - task: ArchiveFiles@2
+            displayName: Zip Slowshop
+            inputs:
+              rootFolderOrFile: $(Build.ArtifactStagingDirectory)/slowshop
+              includeRootFolder: false
+              archiveFile: $(Build.ArtifactStagingDirectory)/drop/slowshop.zip
+
+          # EF migration bundles: self-contained executables that apply pending migrations (ADR-005).
+          - script: |
+              set -euo pipefail
+              dotnet ef migrations bundle --project src/Breakpoint.Api -c $(buildConfiguration) \
+                --self-contained -r linux-x64 --force -o $(Build.ArtifactStagingDirectory)/drop/efbundle-breakpoint
+              dotnet ef migrations bundle --project src/Slowshop.Api -c $(buildConfiguration) \
+                --self-contained -r linux-x64 --force -o $(Build.ArtifactStagingDirectory)/drop/efbundle-slowshop
+            displayName: Build EF migration bundles
+
+          - publish: $(Build.ArtifactStagingDirectory)/drop
+            artifact: drop
+            displayName: Publish artifact
+
+  - stage: Deploy
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: Deploy
+        displayName: Migrate, deploy, smoke test
+        environment: production
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                # Runs as the service connection identity (db_ddladmin, §13.6); the web apps' identities
+                # never get DDL rights. "Active Directory Default" picks up the az login of this task.
+                - task: AzureCLI@2
+                  displayName: Apply database migrations
+                  inputs:
+                    azureSubscription: $(azureSubscription)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    workingDirectory: $(Pipeline.Workspace)/drop
+                    inlineScript: |
+                      set -euo pipefail
+                      chmod +x efbundle-breakpoint efbundle-slowshop
+                      migrate() {
+                        local bundle=$1 db=$2
+                        local cs="Server=tcp:$(sqlServer),1433;Database=$db;Authentication=Active Directory Default;Encrypt=True;Connect Timeout=60"
+                        # The free serverless DB may be paused: the first connection wakes it up (up to ~1 min).
+                        for attempt in 1 2 3; do
+                          ./$bundle --connection "$cs" && return 0
+                          echo "Migration attempt $attempt for $db failed, retrying in 20 s..."; sleep 20
+                        done
+                        return 1
+                      }
+                      migrate efbundle-breakpoint breakpoint
+                      migrate efbundle-slowshop slowshop
+
+                - task: AzureWebApp@1
+                  displayName: Deploy control plane
+                  inputs:
+                    azureSubscription: $(azureSubscription)
+                    appType: webAppLinux
+                    appName: $(apiAppName)
+                    package: $(Pipeline.Workspace)/drop/api.zip
+                    startUpCommand: dotnet Breakpoint.Api.dll
+
+                - task: AzureWebApp@1
+                  displayName: Deploy Slowshop
+                  inputs:
+                    azureSubscription: $(azureSubscription)
+                    appType: webAppLinux
+                    appName: $(slowshopAppName)
+                    package: $(Pipeline.Workspace)/drop/slowshop.zip
+                    startUpCommand: dotnet Slowshop.Api.dll
+
+                - script: |
+                    set -uo pipefail
+                    smoke() {
+                      local url=$1
+                      # 2-minute budget: app restart + possible SQL resume (§15.2).
+                      for attempt in $(seq 1 12); do
+                        status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$url")
+                        echo "$url → $status (attempt $attempt)"
+                        [ "$status" = "200" ] && return 0
+                        sleep 10
+                      done
+                      return 1
+                    }
+                    smoke "https://$(apiAppName).azurewebsites.net/health/ready" &&
+                    smoke "https://$(slowshopAppName).azurewebsites.net/health/ready"
+                  displayName: Smoke test /health/ready
