@@ -1,0 +1,1054 @@
+# Breakpoint — FULL CONTEXT (single source of truth)
+
+> **Status:** v1.1 — 2026-12-09. No application code exists yet. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Owner:** Pavlo Vus
+> **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
+> **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
+
+---
+
+## 0. How to use this file
+
+### 0.1 For me (Pavlo)
+- Keep this file at the repo root. Create a short `CLAUDE.md` next to it with one line: *"Read `FULL_CONTEXT.md` fully before doing anything. It is the source of truth. Follow its working agreement (§0.2)."*
+- Before each Claude Code session: tell it which milestone/task ID (§19) to work on.
+- After each milestone: update the **Progress tracker** (§19.3), the **Decision Log** (§22) and the **Learning notes** (§21.4).
+- I must be able to explain **every** line that ends up in `main`. This project exists to close real skill gaps, not to look busy.
+
+### 0.2 Working agreement for Claude Code
+1. Read this whole file before starting. Never contradict it silently. If something here is wrong or impossible, stop and propose an edit to this file.
+2. Work in **small, vertical increments** (one task ID at a time). Each increment: code + tests + passing build.
+3. **Do not add NuGet/npm packages** that are not listed in §6.3 without proposing them first and adding a Decision Log entry.
+4. Prefer the **simplest design that satisfies the requirement**. No speculative abstractions, no repository-over-EF wrappers, no MediatR, no AutoMapper (ADR-004).
+5. Follow existing conventions in the codebase (naming, folder layout, error handling). Consistency beats personal taste.
+6. Every bug fix gets a regression test. Every authorization rule gets an integration test. **Every change to the SSRF guard or target verification gets a test.**
+7. **Security is part of correctness.** Never log secrets/PII or target auth headers; never commit secrets; always scope queries by owner; **never let the agent send traffic to a target that is not verified, not public, or above the safety caps** (§4 FR-12, §17).
+8. Comments explain **why**, not what. Where a C#/.NET, networking or Azure concept is non-obvious for someone coming from Python/Java/TypeScript, add a short explanation in the PR description / commit message (not in code), so Pavlo can learn from it.
+9. After finishing a task: run `dotnet test`, `npm run lint`, `npm run typecheck`, `npm test`; report results honestly; list anything left undone.
+10. Commit messages: Conventional Commits (`feat:`, `fix:`, `chore:`, `test:`, `docs:`, `infra:`, `ci:`, `perf:`).
+11. Measurement code (`Breakpoint.Engine`) is held to a higher bar: no allocations or locks in the hot path without a reason, no `DateTime.Now` for timing (use `Stopwatch.GetTimestamp`), and every statistic must be covered by a unit test with known input.
+
+---
+
+## 1. Why this project exists
+
+### 1.1 Goal
+Build a **production-shaped** portfolio project on **C#/.NET + Azure + Linux** that:
+1. Closes my concrete skill gaps for the Bitville Software Developer role (and similar .NET/Azure roles in Finland), where **every part of the stack is used for a real reason**, not as decoration.
+2. Produces a **result a non-technical interviewer understands in 30 seconds**: *"this site handles ~250 users, then it slows down — and here is why"*.
+3. Remains a **strong long-term portfolio artifact**: deployed, observable, tested, documented, with a real CI/CD pipeline — and a product that a development team would actually use before a release.
+
+### 1.2 Gap → feature mapping (the reason each part exists)
+
+| Gap / job-ad requirement | Where this project covers it |
+|---|---|
+| C# / .NET backend development | ASP.NET Core control-plane API (controllers, Identity, SignalR, BackgroundServices, Options), .NET Worker Service agent, high-performance `HttpClient`/`SocketsHttpHandler` engine, xUnit tests (§6–§11) |
+| TypeScript / JavaScript web development | React + TS SPA: scenario editor, **live charts over SignalR**, reports, run comparison (§12) |
+| Azure Web Apps | Control plane **and** the demo target app on Azure App Service (Linux) (§13) |
+| Azure SQL | Runs, scenarios, per-second metric rows with histograms; EF Core migrations; managed identity (§7, §13) |
+| Azure DevOps | Multi-stage YAML pipeline: build, test, deploy web apps, **deploy the agent to a Linux VM via an Environment**, and a **performance gate** that fails the release when the app got slower (§15) |
+| Cloud monitoring | App Insights for the platform itself + correlation with the target's App Insights during a test; KQL, alerts (agent offline, 5xx), health checks (§16) |
+| Linux administration & troubleshooting | The load agent runs on an Ubuntu VM: systemd, file-descriptor and ephemeral-port tuning, firewall, `ss`/`journalctl`/`dmesg` troubleshooting under real load (§14) |
+| Maintaining & bug-fixing existing apps | The product's purpose: catch performance regressions before a release; demo target with real bottlenecks (N+1, missing index, sync-over-async) found via telemetry; runbooks; incident drill (§4 FR-13, §16.5) |
+| AI-assisted development | Built with Claude Code under explicit rules (§0.2). (AI product features are optional, Phase C.) |
+| Security mindset | Target ownership verification, SSRF protection incl. Azure IMDS, safety caps, hashed API/agent keys (§17) |
+| Customer-facing work | Reports written for humans ("capacity statement"), shareable read-only report links, CI gate for teams (§4) |
+
+### 1.3 What this project is NOT
+- **Not a DoS tool.** It only sends traffic to targets whose ownership was verified, with hard caps on users, request rate and duration (FR-12). It answers "where does my app stop meeting its SLO?", not "how do I knock it over?".
+- Not a k6/JMeter/Azure Load Testing competitor. It is a deliberately scoped tool that I can explain end-to-end.
+- Not distributed or multi-region in Phase A (one agent). Distribution is an extension (§20).
+- Not "commercial experience". In interviews it is presented honestly as a personal project built in Dec 2026 (§21).
+
+---
+
+## 2. Product idea
+
+**Breakpoint** is a small web platform for **load and performance testing of web applications you own**. A user:
+1. adds a **target** (e.g. `https://myapp.azurewebsites.net`) and **proves ownership** by publishing a verification file;
+2. describes a **scenario** — a sequence of HTTP requests a virtual user performs — plus a **load profile** (ramp from 10 to 200 virtual users over 5 minutes) and **thresholds** (p95 < 500 ms, errors < 1%);
+3. starts a **run**: a load **agent** on a Linux VM executes it while the user watches **live charts** (requests/s, latency percentiles, errors, active users);
+4. gets a **report** in plain language: pass/fail against thresholds, the **capacity point** ("kept p95 under 500 ms up to ~180 users / ~240 req/s; beyond that latency grew sharply"), slowest steps, error breakdown, and a **comparison with a baseline run**;
+5. plugs the same scenario into **CI**: an Azure DevOps stage starts a run after deployment and **fails the pipeline if performance regressed**.
+
+The repo also contains **Slowshop** — a small demo shop API with deliberate, switchable bottlenecks — so the whole story can be demonstrated on infrastructure I own.
+
+### 2.1 Roles
+
+| Role | Can do |
+|---|---|
+| **Admin** (me) | Everything + register/rotate/disable agents, global kill switch, see all runs, manage users |
+| **User** | Own projects: targets, scenarios, runs, reports, CI tokens, share links |
+| *(anonymous)* | Open a **shared read-only report** link (SHOULD, FR-08) |
+
+Phase A: **registration closed** — accounts are created by Admin (abuse prevention, ADR-027). Phase B: open registration with email confirmation + quotas.
+
+### 2.2 Core user stories
+- **US-1** As a User, I add a target URL and verify that I own it, so that the platform agrees to load-test it.
+- **US-2** As a User, I create a scenario with ordered HTTP steps, a ramp load profile and thresholds.
+- **US-3** As a User, I start a run and watch live charts; I can stop it at any moment.
+- **US-4** As a User, I read a report that tells me in plain words whether the app met the thresholds and where its capacity point is.
+- **US-5** As a User, I compare a run with a baseline and see what got slower.
+- **US-6** As a User, I create a CI token and add a pipeline stage that fails the release when thresholds are breached.
+- **US-7** As an Admin, I register an agent, see whether it is online, and can stop all traffic immediately.
+- **US-8** As a viewer of a shared link, I see a run report without logging in (read-only).
+
+---
+
+## 3. Scope (MoSCoW) and phases
+
+**Phase A = MVP for the interview (code freeze Mon 14.12 18:00).** **Phase B** = 1–2 weeks after. **Phase C** = extensions backlog (§20).
+
+| ID | Feature | Priority | Phase |
+|---|---|---|---|
+| F-01 | Accounts & login (cookie auth), Admin/User roles, closed registration | MUST | A |
+| F-02 | Projects with owner isolation | MUST | A |
+| F-03 | Targets + ownership verification via **HTTP file**; re-check before each run | MUST | A |
+| F-04 | Scenario editor: steps, ramp profile, thresholds, validation, safety caps | MUST | A |
+| F-05 | Runs: queue, assignment, state machine, cancel, watchdog | MUST | A |
+| F-06 | Load agent on Ubuntu VM (closed model, ramp, timeouts, error classes, per-second histograms) | MUST | A |
+| F-07 | Live run view via SignalR (RPS, p50/p95/p99, errors, active VUs) | MUST | A |
+| F-08 | Report: summary, threshold verdict, capacity point, per-step table, error table | MUST | A |
+| F-09 | CI performance gate: API tokens + endpoint + pipeline stage used in **my own** pipeline | MUST | A |
+| F-10 | Slowshop demo target with switchable bottlenecks + its own App Insights | MUST | A |
+| F-11 | Platform safety: SSRF guard (incl. IMDS), caps, global kill switch, audit log | MUST | A |
+| F-12 | Platform observability: telemetry, health checks, alert "agent offline" + 5xx | MUST | A |
+| F-13 | Baseline comparison (run A vs run B) | SHOULD | A |
+| F-14 | Link from report to the target's App Insights for the run's time window | SHOULD | A |
+| F-15 | Shareable read-only report link (unguessable, revocable) | SHOULD | A/B |
+| F-16 | Step-to-step value extraction (e.g. token from login response → header of later steps) | SHOULD | B |
+| F-17 | DNS TXT verification (in addition to HTTP file) | SHOULD | B |
+| F-18 | Target auth headers stored encrypted (Data Protection) and masked in UI | SHOULD | B |
+| F-19 | Open-model load (constant arrival rate) | SHOULD | B |
+| F-20 | Agent telemetry to App Insights (role `breakpoint-agent`) | SHOULD | B |
+| F-21 | Run history trend chart per scenario | COULD | B |
+| F-22 | Open registration + email confirmation + quotas | COULD | B |
+| F-23 | PDF/Markdown report export | COULD | B |
+| F-24 | Everything in §20 | WON'T (now) | C |
+
+**Cut order if behind schedule** (cut from the bottom up): F-15 → F-14 → F-13 → live chart polish (keep raw numbers) → per-step table (keep totals). **Never cut:** F-03 verification, F-11 safety, F-09 CI gate, F-10 demo target — the demo story depends on them.
+
+### 3.1 Definition of Done for the MVP (Phase A)
+1. On the production URL I log in, add Slowshop as a target, verify it, create a ramp scenario and start a run.
+2. Live charts update every second; I can cancel; the run ends in a correct terminal state.
+3. The report shows threshold verdict, capacity point and per-step/error breakdown that match what the charts showed.
+4. The Azure DevOps pipeline deploys everything and runs the performance gate; turning on Slowshop's regression flag makes the gate **fail**, turning it off makes it **pass**.
+5. A request to a non-verified, private or IMDS address is refused (tests prove it).
+6. All MUST acceptance criteria marked [T] are covered by passing automated tests in CI.
+
+---
+
+## 4. Functional requirements (the specification)
+
+Acceptance criteria marked **[T]** must have an automated test.
+
+### FR-01 Authentication & accounts
+- AC1 [T] Login with email + password (ASP.NET Core Identity, cookie auth); lockout after 5 failed attempts for 10 min; login endpoint rate-limited.
+- AC2 [T] Registration endpoint disabled in Phase A; Admin creates users via API/UI (`POST /api/admin/users`).
+- AC3 [T] Antiforgery on all unsafe methods called from the SPA.
+- AC4 Dev seed: Admin + one User + Slowshop target (verified only in Development) + sample scenario.
+- AC5 [T] `GET /api/auth/me` returns 401 for anonymous requests; SPA redirects to login.
+
+### FR-02 Projects & isolation
+- AC1 A User owns projects; a project contains targets, scenarios, runs, CI tokens.
+- AC2 [T] A User never reads or modifies another user's project resources (404, not 403, to avoid leaking existence). Isolation test **per resource type**.
+- AC3 Admin can read all projects (audit purposes), cannot silently modify them (actions logged).
+
+### FR-03 Targets & ownership verification
+- AC1 A target is an **origin**: scheme + host + port (`https://app-slowshop-pv7002.azurewebsites.net`). Paths are defined in scenario steps.
+- AC2 [T] Only `https` targets in Production (`http` allowed in Development for local testing). Ports 443/80 only in Phase A.
+- AC3 [T] On creation the platform generates a random verification token (≥128 bits). The user publishes a file at `<origin>/.well-known/breakpoint-verification.txt` whose content contains the token. `POST /targets/{id}/verify` fetches it (no redirects, 5 s timeout, max 1 KB) and marks the target **Verified** with timestamp.
+- AC4 [T] Verification expires after 30 days. **Before every run start** the control plane re-fetches the file; if it is missing or the token differs, the run is refused with a clear message (ownership can change).
+- AC5 [T] The verification fetch goes through the same SSRF guard as load traffic (FR-12).
+- AC6 (SHOULD, F-17) DNS TXT record `_breakpoint-verify.<host>` with the token as an alternative.
+- AC7 UI shows exact instructions (file path + content) and a "Verify now" button with a human-readable error ("file returned 404", "token mismatch").
+
+### FR-04 Scenarios
+- AC1 A scenario belongs to a target and contains:
+  - **steps** (1–10): `name`, `method` (GET/POST/PUT/PATCH/DELETE), `path` (+ query), `headers` (max 10), `body` (JSON/text, max 16 KB), `expectedStatus` (default: 2xx/3xx), `thinkTimeMs` (0–10 000);
+  - **load profile**: ordered **stages** `{ durationSeconds, targetVirtualUsers }` (linear ramp from the previous level; 1–10 stages); total duration ≤ 600 s;
+  - **request timeout** (default 10 s, max 30 s);
+  - **thresholds**: `p95LatencyMs` and/or `p99LatencyMs`, `maxErrorRatePercent`; per-step thresholds optional (Phase B).
+- AC2 [T] Validation: path must start with `/` and cannot change the origin (no absolute URLs, no `//host`), header names validated (no `Host`, `Content-Length`, `Connection`, `Transfer-Encoding`), caps from FR-12 enforced, total duration ≤ 600 s.
+- AC3 [T] Scenario edits never change past runs: a run stores an **immutable JSON snapshot** of the scenario it executed (ADR-006, reused).
+- AC4 Scenario editor UI: form for steps and stages, live preview of the load profile as a small chart, JSON view (read-only in Phase A).
+- AC5 (SHOULD, F-18) Header values marked "secret" are encrypted at rest and shown masked; never logged; never included in shared reports.
+
+### FR-05 Runs (lifecycle)
+- AC1 States: `Queued → Assigned → Running → Completed | Failed | Cancelled | TimedOut`. Transitions only forward; enforced in one place (`RunStateMachine`) with optimistic concurrency (`rowversion`).
+- AC2 [T] `POST /runs` (start): checks ownership, scenario validity, target verification re-check (FR-03 AC4), user quota (max 20 runs/day in Phase A), and that the global kill switch is off. Creates the snapshot and queues the run.
+- AC3 [T] One agent executes **one run at a time**. Assignment is atomic (`UPDATE ... WITH (UPDLOCK, READPAST)` or equivalent) so two agents can never take the same run (future-proof for F-distributed).
+- AC4 [T] Cancel: User (or Admin, or kill switch) sets `CancelRequested`; the agent learns it in the response to its next metrics post (≤ 2 s) and stops; final state `Cancelled`.
+- AC5 [T] Watchdog `BackgroundService`: `Assigned` without agent acknowledgement in 30 s → back to `Queued` (once) then `Failed(AgentDidNotStart)`; `Running` without metrics for 15 s → `Failed(AgentLost)`; any run older than its planned duration + 120 s → `TimedOut` and cancel sent.
+- AC6 Run list per project with status, duration, verdict, label (e.g. commit SHA), trigger (`Manual`/`CI`).
+- AC7 Audit log entry for every run start/stop/cancel with user, target, planned load.
+
+### FR-06 Load agent execution
+- AC1 The agent is a .NET Worker Service on Linux that **pulls** work over HTTPS from the control plane (no inbound ports on the VM, ADR-020).
+- AC2 **Closed model** (Phase A): N virtual users (VUs), each runs the scenario steps in a loop (step → wait for response → think time → next step). The scheduler ramps N linearly according to the stages; ramp-down stops VUs gracefully at iteration boundaries (max 5 s), then cancels in-flight requests.
+- AC3 [T] Each request is timed with `Stopwatch.GetTimestamp()` from just before `SendAsync` until the **response body is fully read** (body is read and discarded, capped at 1 MB; bigger bodies count as completed at the cap and are flagged).
+- AC4 [T] Outcome classification per request: `Success` (expected status), `HttpError` (4xx/5xx or unexpected status, by status code), `Timeout`, `ConnectionError` (refused/reset/DNS), `Cancelled` (excluded from stats), `BodyTooLarge`.
+- AC5 [T] Per second and per step the agent aggregates: request count, outcome counts, status-code counts, and a **latency histogram** (microsecond resolution, 1 µs–60 s, 3 significant digits). Raw per-request data is **never** stored (ADR-022).
+- AC6 Every ~1 s the agent posts a metrics batch (sequence number, second index, active VUs, per-step aggregates with encoded histograms). Failed posts are retried with the same sequence number (idempotent on the server); if the control plane is unreachable for > 20 s the agent stops the run (safety: no unsupervised load).
+- AC7 [T] Safety caps enforced **again inside the agent** (defense in depth): max VUs, max requests/s (token bucket), max duration, allowed origin only, SSRF guard on every new connection.
+- AC8 `HttpClient` configuration: one shared `SocketsHttpHandler` per run with `MaxConnectionsPerServer` = max VUs, `PooledConnectionLifetime` 2 min, `AllowAutoRedirect = false`, `UseCookies = false` (Phase A), automatic decompression on, `ConnectCallback` with SSRF guard. Rationale and alternatives in §9.
+
+### FR-07 Live run view
+- AC1 SignalR hub `/hubs/runs`; a client joins group `run:{id}` only after an ownership check (or a valid share token, read-only).
+- AC2 Every processed metrics batch is broadcast: `{ second, activeVUs, rps, errorRate, p50, p95, p99 }` (whole run) + per-step rps/p95.
+- AC3 Charts: (1) requests/s and active VUs, (2) p50/p95/p99 latency with threshold line, (3) error rate. Updates without reloading; late joiners get the history via REST first, then the stream.
+- AC4 "Stop run" button with confirmation; status badge; elapsed/planned time.
+
+### FR-08 Results & report
+- AC1 [T] On completion the control plane merges all per-second histograms (never averages percentiles) and stores the run summary: total requests, rps avg/max, error rate, p50/p90/p95/p99/max overall and per step, status-code breakdown, outcome breakdown.
+- AC2 [T] **Threshold verdict**: Passed / Failed with the list of breached thresholds and the measured values. Cancelled/failed runs have verdict `Inconclusive`.
+- AC3 [T] **Capacity point** (heuristic, §11): highest load level (VUs and rps) whose 10-second windows still met the thresholds, the first level where they were breached for ≥ 2 consecutive windows, and a **saturation hint** when rps stops growing while VUs grow. Shown as one plain-language sentence plus markers on the charts.
+- AC4 Per-step table (requests, errors, p50/p95/p99) sorted by p95 desc; error table (outcome/status, count, first seen second).
+- AC5 (SHOULD, F-15) Share link: `GET /r/{token}` read-only page; token ≥128 bits, revocable, excludes headers/bodies of the scenario.
+- AC6 (SHOULD, F-14) "Open target telemetry" link to the target's App Insights for `[start-1min, end+1min]` if the user configured an App Insights resource link on the target.
+
+### FR-09 Baseline comparison (SHOULD)
+- AC1 A User marks a run as **baseline** for a scenario.
+- AC2 [T] Comparison page/endpoint: deltas in % for p50/p95/p99, rps, error rate, overall and per step; regressions > 10% highlighted.
+- AC3 CI runs can optionally fail on regression vs baseline (`maxP95RegressionPercent`), Phase B.
+
+### FR-10 CI integration — performance gate
+- AC1 [T] A User creates **CI tokens** per project (`bp_<prefix>_<secret>`); shown once; stored as SHA-256 hash; revocable; last-used timestamp. Scope: start/read runs in that project only.
+- AC2 [T] `POST /api/ci/runs` `{ scenarioId, label }` with `Authorization: Bearer <token>` starts a run (same checks as FR-05 AC2); `GET /api/ci/runs/{id}` returns status, verdict and report URL.
+- AC3 `scripts/perf-gate.sh` (bash + curl + jq): start → poll every 5 s → print summary → exit `0` (Passed), `1` (Failed thresholds), `2` (Inconclusive/error). Timeout = planned duration + 3 min.
+- AC4 My own pipeline uses it in stage `PerfGate` against Slowshop after deployment (§15.2). The CI token is a **secret pipeline variable**.
+- AC5 Demo: Slowshop app setting `Demo__Regression=true` → gate fails; `false` → gate passes. Documented in README.
+
+### FR-11 Agent management
+- AC1 Admin registers an agent (name, region label) → gets `agentId` + secret **once**; stored hashed.
+- AC2 [T] Agent endpoints require `Authorization: Agent <agentId>.<secret>`; disabled agents get 401; secret rotation invalidates the old one.
+- AC3 Heartbeat every 10 s with version, CPU %, memory, open sockets; agent shown Online if last heartbeat < 30 s.
+- AC4 Agents page: status, version, last heartbeat, current run.
+
+### FR-12 Platform safety & abuse prevention (MUST — non-negotiable)
+- AC1 [T] **Caps** (Phase A, configurable via Options, enforced in control plane and agent): max **200 VUs**, max **300 requests/s**, max **600 s** duration, max **1 concurrent run** per agent, max 20 runs/day/user.
+- AC2 [T] **SSRF guard** (`Breakpoint.Engine.Safety.AddressGuard`): after DNS resolution, at connect time (`ConnectCallback`), refuse loopback, private (RFC 1918), CGNAT `100.64.0.0/10`, link-local `169.254.0.0/16` (**includes Azure IMDS 169.254.169.254**), `168.63.129.16` (Azure platform/WireServer), multicast, broadcast, reserved/documentation ranges, `0.0.0.0/8`, and IPv6 equivalents (`::1`, `fc00::/7`, `fe80::/10`, IPv4-mapped forms). Checking at connect time (not only at validation) defeats **DNS rebinding**.
+- AC3 [T] No redirects followed by the agent or the verifier.
+- AC4 [T] **Global kill switch** (Admin): immediately cancels all running runs and refuses new ones.
+- AC5 Every run start is audit-logged (who, target, planned VUs/duration).
+- AC6 UI and README state the rules: test only systems you own or are authorized to test; the Microsoft Cloud penetration testing rules prohibit DoS testing, and Breakpoint is designed for capacity/SLO testing within caps (ADR-026).
+
+### FR-13 Slowshop — demo target (MUST)
+A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its own App Insights.
+- `GET /api/products?page=` — fast, indexed, projection (baseline "healthy" endpoint).
+- `GET /api/products/search?q=` — **slow by design**: `LIKE '%q%'` scan on an unindexed column → shows DB-bound degradation.
+- `GET /api/categories/with-products` — **N+1 query** (lazy per-category queries) → many dependency calls in App Insights.
+- `POST /api/orders` — DB write with transaction.
+- `GET /api/report` — **sync-over-async** (`.Result`) under load → thread-pool starvation (latency explodes non-linearly).
+- `Demo__Regression=true` adds a realistic regression (e.g. removes the projection / adds an extra query on `/api/products`) to demonstrate the CI gate.
+- `/.well-known/breakpoint-verification.txt` served from configuration (`Verification__Token`).
+- `/health/ready`.
+- Each bottleneck has a "fixed" variant documented in `docs/slowshop-bottlenecks.md` (what telemetry shows, root cause, fix) — this is interview material.
+
+### FR-14 (COULD, Phase C) AI explanation
+"Explain this report" — sends only aggregated numbers (never URLs with secrets/headers) to an LLM and returns hypotheses ("latency grows with load while rps plateaus → saturation; check DB dependency duration in App Insights"). Feature-flagged; fake provider in tests.
+
+---
+
+## 5. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| Measurement accuracy | Agent overhead small enough not to distort results: [T] against a local test server with fixed 100 ms delay at 50 VUs, measured p50 within **100–110 ms**. Agent CPU < 80 % at cap load on the chosen VM size — otherwise results are flagged "agent saturated" in the report. |
+| Agent capacity | Sustain the caps (200 VUs / 300 rps) on the VM size in §13.6 (`Standard_B2ats_v2`) with p99 agent-side overhead < 5 ms (measured in M3). |
+| Control plane performance | Metrics ingestion of 1 batch/s per run in < 100 ms p95; report page < 1 s for a 10-min run. |
+| Reliability | Idempotent metrics ingestion (sequence numbers); watchdog for lost agents; safe stop when control plane unreachable; no stuck runs. |
+| Security | §17 checklist mandatory; FR-12 non-negotiable. |
+| Observability | Every request traced; structured logs with `TraceId`/`RunId`; custom metrics; alerts (§16). |
+| Accessibility | Semantic HTML, keyboard navigation, labels; charts have a data table alternative ("Show numbers"). |
+| Maintainability | Vertical-slice folders in the API, engine logic isolated in a pure library, ADRs, runbooks; no dead code. |
+| Cost | Within the Free Trial credit ($200, ends ~2027-01-07): 2× B1 plans, 1 small VM, free SQL, LRS storage, capped logs. VM deallocated when not needed (§13.5). |
+| Legal / fair use | Only verified targets; caps; Microsoft Cloud penetration testing rules of engagement respected (no DoS testing) (ADR-026). |
+| Data protection | Minimal PII (email, display name). Target secrets never logged. Response bodies never stored. |
+
+---
+
+## 6. Architecture
+
+### 6.1 Overview
+
+```
+                         ┌───────────────────────────── Azure App Service (Linux, B1) ─────────────────────────────┐
+ Browser (React SPA) ───►│ Breakpoint.Api  (control plane, one deployable)                                         │
+   ▲  REST + cookies     │  - Controllers: auth, projects, targets, scenarios, runs, reports, ci, agent, admin     │
+   └── SignalR (live) ◄──│  - SignalR hub /hubs/runs                                                               │
+                         │  - BackgroundServices: RunWatchdog, VerificationExpiry                                   │
+ Azure DevOps ──────────►│  - /api/ci/* (Bearer CI token)          - serves SPA from wwwroot                       │
+  (perf-gate.sh)         └───────────────┬───────────────────────────────┬──────────────────────────────────────────┘
+                                         │ EF Core (managed identity)    │ OTel → App Insights (appi-coursesmith-prod)
+                                         ▼                               
+                                Azure SQL DB `breakpoint`         Blob (Data Protection keys, later exports)
+                                         ▲
+             HTTPS pull: /api/agent/*    │  (agent auth: Agent <id>.<secret>)
+                         ┌───────────────┴──────────────┐
+                         │ Ubuntu VM — Breakpoint.Agent │  systemd service, outbound only
+                         │  Breakpoint.Engine (load)    │
+                         └───────────────┬──────────────┘
+                                         │ load traffic (HTTPS, caps, SSRF guard)
+                                         ▼
+                         ┌───────────────────────────── separate App Service plan (B1) ────────────────────────┐
+                         │ Slowshop.Api (demo target)  → Azure SQL DB `slowshop`, own App Insights (appi-slowshop)│
+                         └─────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 6.2 Key architectural choices (details in §22)
+- **Control plane = modular monolith** (ADR-001): API + SPA + hub + background services in one App Service app.
+- **Agent is a separate process on a separate machine** (ADR-020): generating load from the same machine as the control plane or the target would distort measurements and starve the control plane.
+- **Pull-based agent protocol over HTTPS** (ADR-020): no inbound ports on the VM, works through NAT/firewalls, same pattern as Azure Pipelines agents; cancellation piggybacks on metrics responses.
+- **Pure engine library** `Breakpoint.Engine` (scheduler, executor, histogram, safety): testable without network/Azure, reused by the agent and by tests.
+- **Per-second aggregated histograms, no raw request storage** (ADR-022): bounded storage, exact percentile merging, fits the free SQL tier.
+- **Closed model first, open model later** (ADR-021), with coordinated omission documented as a known limitation.
+- **Demo target on its own App Service plan** (ADR-024): load must not hit the plan that hosts the control plane.
+- **SQL used as the run queue** (ADR-007 reused): one agent, low throughput; Service Bus would add cost and moving parts.
+- **Cookie auth + antiforgery** for the SPA (ADR-003); **hashed bearer tokens** for CI; **hashed agent keys** for agents.
+- **Managed identity** for SQL/Blob/Key Vault from App Service (ADR-008). The VM has **no managed identity** (ADR-025): even if SSRF protection failed, IMDS would return no useful token.
+- **EF migration bundle** run by the pipeline, never at startup in Production (ADR-005).
+
+### 6.3 Technology stack (pinned list — additions need an ADR)
+
+**Backend (.NET 10 LTS)**
+- ASP.NET Core 10: controllers, ProblemDetails, rate limiting, antiforgery, health checks, `Microsoft.AspNetCore.OpenApi`, **SignalR** (built in)
+- `Microsoft.AspNetCore.Identity.EntityFrameworkCore`
+- `Microsoft.EntityFrameworkCore.SqlServer`, `Microsoft.EntityFrameworkCore.Design` (+ `dotnet-ef`)
+- `Azure.Identity`, `Azure.Storage.Blobs`, `Azure.Extensions.AspNetCore.DataProtection.Blobs` (+ `.Keys` for Key Vault key wrapping, SHOULD) — **verify package names for .NET 10**
+- `Azure.Monitor.OpenTelemetry.AspNetCore` (control plane, Slowshop); `Azure.Monitor.OpenTelemetry.Exporter` (agent, SHOULD)
+- `Microsoft.Extensions.Hosting` / `Microsoft.Extensions.Hosting.Systemd` (agent as systemd service: `UseSystemd()`)
+- Latency histogram: **`HdrHistogram` NuGet** if it is maintained and supports .NET 10; otherwise an own log-linear histogram in `Breakpoint.Engine` (~150 lines + tests). Decide in M3 (ADR-022 note).
+- `DnsClient` (SHOULD, only for TXT verification F-17)
+- `Scalar.AspNetCore` (dev-only API UI)
+
+**Tests**
+- xUnit, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.MsSql`; plain xUnit asserts *or* FluentAssertions (check license of the current version first — pick one, be consistent).
+- Agent/engine tests against an in-process Kestrel test server with controllable latency/status (`TestTargetServer`).
+
+**Frontend**
+- Node 22/24 LTS, React 19, TypeScript (strict), Vite
+- React Router, TanStack Query, React Hook Form + Zod, Tailwind CSS
+- `@microsoft/signalr`
+- Recharts (live charts at 1 point/s × ≤ 600 s is well within its limits; switch to uPlot only if measured slow → ADR)
+- `openapi-typescript` (types from the OpenAPI document)
+- Vitest + Testing Library; Playwright (E2E, Phase B)
+
+**Infra / Ops**
+- Azure: App Service (Linux B1) ×2 plans, Azure SQL (free offer) ×2 DBs, Storage (LRS), Key Vault (RBAC), Log Analytics + App Insights ×2, Action Group + alerts, Ubuntu 24.04 LTS VM (§13.6).
+- Azure DevOps: YAML pipelines, Environments (incl. **VM resource** for agent deployment), approvals, secret variables, service connection with workload identity federation.
+- Linux: systemd, ufw, unattended-upgrades, fail2ban, sysctl/limits tuning.
+
+### 6.4 Repository layout
+
+```
+/FULL_CONTEXT.md  /CLAUDE.md  /README.md  /Directory.Build.props  /.editorconfig  /Breakpoint.sln
+/src
+  Breakpoint.Api/                 # control plane
+    Features/                     # vertical slices
+      Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Ci/  Agents/  Admin/
+    Hubs/RunsHub.cs
+    Background/RunWatchdog.cs  Background/VerificationExpiry.cs
+    Data/AppDbContext.cs  Data/Configurations/  Data/Migrations/
+    Infrastructure/               # auth handlers (CI token, agent key), options, telemetry
+    Program.cs
+  Breakpoint.Contracts/           # DTOs of the agent protocol + scenario model (shared Api ↔ Agent)
+  Breakpoint.Engine/              # pure library: Scheduler, VirtualUser, HttpExecutor, LatencyHistogram,
+                                  #   MetricsAggregator, Safety/AddressGuard, Safety/RateLimiter, CapacityAnalyzer
+  Breakpoint.Agent/               # Worker Service: AgentLoop (pull), RunExecutor, Heartbeat, ControlPlaneClient
+  Slowshop.Api/                   # demo target
+/web                              # React SPA (built into Breakpoint.Api/wwwroot)
+/tests
+  Breakpoint.Engine.Tests/        # histogram, aggregator, scheduler math, AddressGuard table tests, CapacityAnalyzer
+  Breakpoint.Agent.Tests/         # executor vs TestTargetServer (accuracy, timeouts, cancellation, caps)
+  Breakpoint.Api.IntegrationTests/ # auth, isolation, verification, run lifecycle, CI tokens, watchdog, ingestion idempotency
+/pipelines
+  azure-pipelines.yml  templates/perf-gate.yml
+/deploy/vm
+  cloud-init.yaml  breakpoint-agent.service  99-breakpoint.conf (sysctl)  limits.conf  deploy.sh  rollback.sh
+/scripts
+  perf-gate.sh  sql/grant-managed-identity.sql
+/infra                            # Bicep mirroring the real resources (after M5, ADR-018)
+/docs
+  adr/  runbooks/  kql/  postmortems/  architecture.md  slowshop-bottlenecks.md  load-model.md
+```
+
+---
+
+## 7. Domain model & database
+
+### 7.1 Entities (control plane DB `breakpoint`)
+
+| Entity | Key fields | Notes |
+|---|---|---|
+| `AppUser` (Identity) | Id, Email, DisplayName | roles: Admin, User |
+| `Project` | Id, OwnerId, Name, CreatedAt | owner isolation (global query filter by current user, Admin bypass explicit) |
+| `Target` | Id, ProjectId, Origin, VerificationToken, VerificationMethod, VerifiedAt, VerificationExpiresAt, AppInsightsLink? | unique (ProjectId, Origin) |
+| `Scenario` | Id, ProjectId, TargetId, Name, Definition (JSON column), Version (int), RowVersion, UpdatedAt | Definition = steps + stages + thresholds + timeout |
+| `Run` | Id, ProjectId, ScenarioId, ScenarioSnapshot (JSON), Status, CancelRequested, Trigger (Manual/CI), Label, AgentId?, QueuedAt, StartedAt, EndedAt, PlannedDurationSeconds, FailureReason?, Verdict?, IsBaseline, RowVersion | status changes only via `RunStateMachine` |
+| `RunSecond` | RunId, StepIndex (−1 = all steps), Second, Requests, Successes, HttpErrors, Timeouts, ConnectionErrors, ActiveVUs, P50Us, P95Us, P99Us, MaxUs, Histogram (varbinary) | PK (RunId, StepIndex, Second) → idempotent upsert |
+| `RunStatusCode` | RunId, StepIndex, StatusCode, Count | aggregated on completion |
+| `RunSummary` | RunId (PK), JSON summary (totals, percentiles per step, capacity analysis, breached thresholds) | written once at completion |
+| `Agent` | Id, Name, Region, SecretHash, IsEnabled, LastHeartbeatAt, Version, CurrentRunId? | |
+| `CiToken` | Id, ProjectId, Prefix, SecretHash, CreatedAt, LastUsedAt, RevokedAt? | |
+| `ShareLink` (SHOULD) | Id, RunId, TokenHash, CreatedAt, RevokedAt? | |
+| `AuditEntry` | Id, At, UserId?, Action, EntityType, EntityId, Details (JSON) | append-only |
+| `PlatformSetting` | Key, Value | e.g. `KillSwitch=true` |
+
+### 7.2 Database rules
+- All tables use `datetimeoffset` (UTC) for times; latencies stored as **microseconds** (`int`/`bigint`) — never floating milliseconds.
+- `Run`, `Scenario` have `rowversion` concurrency tokens; conflicts → 409 ProblemDetails.
+- Indexes: `Run (ProjectId, QueuedAt DESC)`, `Run (Status) INCLUDE (AgentId)` for queue polling, `RunSecond` clustered PK as above, `Target (ProjectId, Origin)` unique, `CiToken (Prefix)` unique.
+- **Storage budget:** a 10-minute run with 10 steps = 6 600 `RunSecond` rows; histograms ~0.2–2 KB each → ≤ ~15 MB/run worst case, typically far less. Retention job deletes per-second **histograms** older than 30 days (keeps percentiles + summary). Free tier = 32 GB → no risk at portfolio scale.
+- **Free SQL compute:** writes happen only during runs, so the DB can auto-pause between runs. Do not add pollers that keep the DB awake 24/7 (watchdog only queries when non-terminal runs exist — it checks an in-memory flag set at run start/after restart).
+
+### 7.3 Migrations policy
+- Code-first migrations in `Breakpoint.Api/Data/Migrations`; reviewed SQL (`dotnet ef migrations script`) attached to the PR for every migration.
+- Production: EF **migration bundle** executed by the pipeline before deploying the app (ADR-005). Never `Database.Migrate()` at startup in Production.
+- Slowshop has its own small migrations + a seed (10 000 products, 50 categories) — seeding via an idempotent admin endpoint protected by a key, or a migration-time seed.
+
+---
+
+## 8. API design
+
+### 8.1 Conventions
+- JSON, camelCase, ProblemDetails for errors (`type`, `title`, `status`, `detail`, `errors`), no stack traces in Production.
+- IDs are GUIDs (v7 if available in .NET 10 — `Guid.CreateVersion7()`) to keep inserts index-friendly.
+- Pagination: `?page=&pageSize=` (max 100) for lists.
+- Time values in ISO 8601 UTC; latency values in **ms with 1 decimal** in public DTOs, µs internally.
+- OpenAPI document generated; SPA types generated with `openapi-typescript`.
+
+### 8.2 Endpoints
+
+**UI API (cookie auth + antiforgery)**
+```
+POST   /api/auth/login | /api/auth/logout        GET /api/auth/me
+GET    /api/projects                              POST /api/projects       PUT/DELETE /api/projects/{id}
+GET    /api/projects/{id}/targets                 POST /api/projects/{id}/targets
+POST   /api/targets/{id}/verify                   DELETE /api/targets/{id}
+GET    /api/projects/{id}/scenarios               POST /api/projects/{id}/scenarios
+GET    /api/scenarios/{id}                        PUT /api/scenarios/{id}  DELETE /api/scenarios/{id}
+POST   /api/scenarios/{id}/runs                   (start run)
+GET    /api/projects/{id}/runs?page=
+GET    /api/runs/{id}                             (status + summary)
+GET    /api/runs/{id}/series?stepIndex=-1         (per-second points for charts)
+POST   /api/runs/{id}/cancel                      POST /api/runs/{id}/baseline
+GET    /api/runs/{id}/compare/{otherId}           (SHOULD)
+POST   /api/runs/{id}/share | DELETE /api/runs/{id}/share   (SHOULD)
+GET    /api/projects/{id}/ci-tokens               POST .../ci-tokens   DELETE /api/ci-tokens/{id}
+```
+**Admin**
+```
+POST /api/admin/users      GET/POST /api/admin/agents     POST /api/admin/agents/{id}/rotate|disable
+POST /api/admin/kill-switch { enabled }                   GET /api/admin/audit?page=
+```
+**CI API (Bearer CI token)**
+```
+POST /api/ci/runs { scenarioId, label }  →  202 { runId, statusUrl, reportUrl }
+GET  /api/ci/runs/{id}                   →  { status, verdict, summary, reportUrl }
+```
+**Agent API (Authorization: Agent <id>.<secret>)**
+```
+POST /api/agent/heartbeat { version, cpuPercent, memoryMb, openSockets }
+POST /api/agent/jobs/next             → 200 { runId, scenarioSnapshot, caps } | 204 (long-poll up to 20 s)
+POST /api/agent/runs/{id}/started
+POST /api/agent/runs/{id}/metrics { sequence, seconds: [...] }  → { continue: bool }   (false = stop)
+POST /api/agent/runs/{id}/finished { reason: Completed|Cancelled|Failed, error? }
+```
+**Hub:** `/hubs/runs` — `JoinRun(runId)` (ownership/share-token check), server event `RunPoint`, `RunStatusChanged`.
+**Public:** `GET /r/{shareToken}` (SPA route + `GET /api/shared/{shareToken}`), `GET /health/live`, `GET /health/ready`.
+
+---
+
+## 9. Load engine design (`Breakpoint.Engine`)
+
+### 9.1 Execution model (closed)
+- **Virtual user (VU)** = an async loop: for each step → build request → send → read body → classify → record → `Task.Delay(thinkTime)`; repeat until stopped.
+- **Scheduler** ticks every 100 ms, computes the target VU count from the stages (linear interpolation) and starts/stops VUs to match. Stopping = set a per-VU stop flag (finish current iteration, max 5 s), then cancel.
+- **Little's law** to explain results: `throughput (rps) ≈ VUs / (response time + think time)`. When response time grows, throughput of a closed model **automatically drops** — that is why a plateau in rps while VUs grow means saturation.
+- **Coordinated omission (known limitation):** in a closed model a slow response delays the next request of that VU, so the load generator "politely waits" and under-reports the latency users would experience at a fixed arrival rate. Documented in the report footer and `docs/load-model.md`; fixed by the open model (F-19: constant arrival rate, requests scheduled by time, latency measured from the *intended* send time).
+
+### 9.2 HTTP client setup and why
+- One `SocketsHttpHandler` per run (not per request → avoids socket exhaustion; not global → each run starts with fresh connections).
+- `MaxConnectionsPerServer = maxVUs`, `PooledConnectionLifetime = 2 min` (respects DNS changes), `EnableMultipleHttp2Connections = true`, HTTP/1.1 default (HTTP/2 option in Phase B).
+- `ConnectCallback`: resolve DNS → run `AddressGuard` on **every** resolved address → connect only to allowed IPs → `NoDelay = true`.
+- `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = All`, `ResponseDrainTimeout` small.
+- Per-request `CancellationTokenSource` linked to the run token with the scenario timeout.
+
+### 9.3 Measurement
+- Timestamps via `Stopwatch.GetTimestamp()`, converted to µs.
+- Recording into a per-second, per-step histogram **without locks on the hot path**: each VU records into a thread-safe recorder (HdrHistogram `Recorder` pattern or `ThreadLocal`/striped histograms merged every second).
+- The aggregator closes a second when the wall clock passes it (+200 ms grace for late completions; very late completions go into the current second and are counted as such — documented).
+
+### 9.4 Agent self-protection
+- Rate limiter (token bucket) at the cap rps across all VUs.
+- If agent CPU > 85 % for 5 s → mark run summary "agent saturated — results unreliable" (do not silently produce wrong numbers).
+- OS limits: `LimitNOFILE=65535` in the systemd unit; ephemeral port range widened (§14).
+
+---
+
+## 10. Metrics pipeline (agent → control plane → browser)
+
+1. Agent posts batch `{ sequence, seconds: [{ second, stepIndex, counts..., histogramBase64 }] }` every ~1 s (gzip request body).
+2. Control plane validates agent ↔ run assignment, **upserts** `RunSecond` rows by PK (idempotent: retries with the same sequence/second overwrite identical data).
+3. Computes whole-run point for that second (merging step histograms) and broadcasts `RunPoint` to SignalR group `run:{id}`.
+4. Response `{ continue: !CancelRequested && !KillSwitch }` — cancellation needs no extra channel.
+5. On `finished`: merge all histograms per step and overall → `RunSummary` + capacity analysis (§11) → status terminal → broadcast `RunStatusChanged`.
+
+**Why histograms and not averages:** percentiles cannot be averaged (avg of per-second p95 ≠ p95 of the run). Merging histograms gives the exact p95 for any window (whole run, one stage, one step).
+
+---
+
+## 11. Thresholds & capacity analysis (`CapacityAnalyzer`)
+
+- **Windows:** 10-second windows over the run (merged histograms per window).
+- **Window OK** if p95 (and p99 if set) ≤ threshold and error rate ≤ threshold.
+- **Capacity point** = the highest average-VU window that was OK **before** the first sequence of ≥ 2 consecutive not-OK windows. Report: VUs, rps and p95 at that point; plus the first breaching window ("at ~X VUs p95 reached Y ms").
+- **Saturation hint:** over the ramp, if VUs increased by ≥ 30 % across windows while rps increased by < 5 % → "throughput plateaued at ~Z rps — the target (or one of its dependencies) is saturated".
+- **Verdict** (whole run): Passed if overall thresholds hold; Failed otherwise; Inconclusive if cancelled/failed/agent saturated.
+- Sentence template: *"Slowshop handled up to ~180 virtual users (~240 req/s) with p95 under 500 ms. Above that, p95 rose to 1.9 s and 3 % of requests failed (HTTP 503). Throughput plateaued at ~250 req/s."*
+- This is a **heuristic**, stated as such in the UI ("estimate based on 10-second windows"). Unit tests with synthetic series cover: clean pass, early breach, single spike (must not count), plateau detection.
+
+---
+
+## 12. Frontend design
+
+### 12.1 Pages / routes
+| Route | Content |
+|---|---|
+| `/login` | login form |
+| `/` | projects list |
+| `/projects/:id` | tabs: Targets · Scenarios · Runs · CI tokens |
+| `/targets/:id` | verification instructions (file path + content, copy buttons), "Verify now", status/expiry |
+| `/scenarios/:id` | editor: steps (add/reorder/remove), stages with **load-profile preview chart**, thresholds, timeout; "Start run" |
+| `/runs/:id` | **live view** while running (3 charts + status + Stop) → **report** when finished (verdict banner, capacity sentence, charts with markers, per-step table, errors table, "Mark as baseline", "Compare", "Share", "Open target telemetry") |
+| `/runs/:a/compare/:b` | side-by-side metrics with deltas (SHOULD) |
+| `/r/:token` | shared read-only report (SHOULD) |
+| `/admin/agents`, `/admin/users`, `/admin/audit` | admin pages; kill switch toggle in header for Admin |
+
+### 12.2 Principles
+- The **report is the product**: the first thing on the page is one sentence a manager understands; numbers and charts follow.
+- Server is the source of truth; TanStack Query for REST; SignalR only appends points to the cached series.
+- All forms validated client-side with Zod **and** server-side (server wins).
+- Charts: threshold lines, capacity-point marker, consistent colors for p50/p95/p99; "Show numbers" table for accessibility.
+- No secrets rendered in shared views.
+
+---
+
+## 13. Azure infrastructure
+
+### 13.1 Resource overview
+Everything lives in one resource group in **Sweden Central**. Several resource names carry the legacy prefix `coursesmith` — Azure resources cannot be renamed and these names are internal only (ADR-025). Public names (web app URLs) use `breakpoint` / `slowshop`. Full real state with IDs: §13.6.
+
+| Role | Resource | Notes |
+|---|---|---|
+| Resource group | `rg-coursesmith-prod` | everything; deleting it deletes all |
+| Control plane hosting | plan `asp-coursesmith-prod` (Linux B1) → Web App **`app-breakpoint-pv7002`** | MI, https-only, TLS 1.2, FTPS off, WebSockets on, Always On, HTTP/2 |
+| Demo target hosting | plan **`asp-slowshop-prod`** (Linux B1) → Web App **`app-slowshop-pv7002`** | separate plan so load never hits the control plane (ADR-024) |
+| Databases | SQL server `sql-coursesmith-pv7002` → DBs **`breakpoint`**, **`slowshop`** | free offer, serverless, AutoPause, Entra-only auth |
+| Blob storage | `stcoursesmithpv7002` → container **`dataprotection`** | `reports` container in Phase B |
+| Secrets | Key Vault `kv-coursesmith-pv7002` | RBAC mode |
+| Telemetry | Log Analytics `log-coursesmith-prod` (0.1 GB/day cap) → App Insights `appi-coursesmith-prod` (**platform**) and **`appi-slowshop-prod`** (**target**) | separate so platform and target telemetry don't mix |
+| Load agent | VM **`vm-bp-agent-01`** | §13.6, §14 |
+| Alerts | action group `ag-breakpoint` | to create (§13.7, §16.3) |
+
+### 13.2 Identity & secrets
+- Control plane → SQL/Blob/Key Vault: system-assigned managed identity, `DefaultAzureCredential`; contained DB users created by `scripts/sql/grant-managed-identity.sql`.
+- Slowshop → its own DB via its own managed identity.
+- Agent → control plane: agent key (stored in `/etc/breakpoint-agent/agent.env`, `root:bpagent 0640`). **No managed identity on the VM** (ADR-025).
+- CI → control plane: CI token in an Azure DevOps **secret variable**.
+- Data Protection keys persisted to Blob (`dataprotection` container), optionally wrapped with a Key Vault key — otherwise auth cookies break after restart/scale-out.
+- Locally: `dotnet user-secrets`, SQL Server container, Azurite; no secrets in `appsettings.Development.json`.
+
+### 13.3 Bicep
+Resources were created manually (ADR-018). After M5: `infra/main.bicep` mirroring the real resources (`existing` where appropriate), validated with `az deployment group what-if` (expect *no changes*). Not on the critical path for the interview.
+
+### 13.4 App configuration (control plane app settings)
+```
+ASPNETCORE_ENVIRONMENT=Production
+APPLICATIONINSIGHTS_CONNECTION_STRING=<appi-coursesmith-prod>
+ConnectionStrings__Default=Server=tcp:sql-coursesmith-pv7002.database.windows.net,1433;Database=breakpoint;Authentication=Active Directory Default;Encrypt=True
+KeyVault__Uri=https://kv-coursesmith-pv7002.vault.azure.net/
+Storage__AccountName=stcoursesmithpv7002
+DataProtection__Container=dataprotection
+Safety__MaxVirtualUsers=200
+Safety__MaxRequestsPerSecond=300
+Safety__MaxDurationSeconds=600
+Safety__MaxRunsPerUserPerDay=20
+Agents__HeartbeatTimeoutSeconds=30
+```
+Slowshop: `ConnectionStrings__Default` (DB `slowshop`), `APPLICATIONINSIGHTS_CONNECTION_STRING=<appi-slowshop-prod>`, `Verification__Token=@Microsoft.KeyVault(...)`, `Demo__Regression=false`.
+Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast on missing config.
+
+### 13.5 Cost control
+- **Azure Free Trial: $200 for 30 days (created 2026-12-08, ends ~2027-01-07), spending limit ON** (ADR-014). Nothing is charged beyond the credit; services are disabled after the trial unless upgraded.
+- Monthly run-rate (Sweden Central, retail prices checked 2026-12-09 via the Azure Retail Prices API): 2× B1 plans ≈ $26; VM `Standard_B2ats_v2` $0.00972/h ≈ **$7** if running 24/7 (+ Standard public IP ≈ $3–4, 30 GB StandardSSD ≈ $2–3); SQL free; storage/logs ≈ $1–3 → **≈ $40/month**, well inside the trial credit.
+- VM: **auto-shutdown at 23:00 UTC (01:00 Helsinki)** is configured; start it before working (`az vm start -g rg-coursesmith-prod -n vm-bp-agent-01`); deallocate when idle for days. (Extension E6: control plane starts/stops the VM on demand.)
+- If 1 GB RAM turns out too small for the agent: resize to `Standard_B2als_v2` (2 vCPU / 4 GB, $0.0389/h ≈ $28/month) — one command, VM restarts (ADR-028).
+- Log Analytics cap 0.1 GB/day; Slowshop telemetry sampling on during load tests (load tests generate a lot of request telemetry — set `SamplingRatio` explicitly, document it).
+- Budget alert $25/$50 in Cost Management once available (new subscriptions can take up to ~48 h).
+- Before ~2027-01-07: upgrade to pay-as-you-go (keep control plane + Slowshop, VM deallocated by default) **or** export screenshots/video and delete the resource group.
+
+### 13.6 Provisioned state (REAL — created 2026-12-08/09 via Azure CLI in Cloud Shell + portal)
+
+**Subscription / tenant**
+- Subscription "Azure subscription 1", id `1740ef91-54b4-4843-af3e-1fa62d35e900`; offer *Free Trial*, my role Owner, **spending limit ON**. Trial deadline **~2027-01-07**.
+- Directory `pavlovus7002gmail.onmicrosoft.com`; account `pavlovus7002@gmail.com` (personal Microsoft account).
+- Registered resource providers include Microsoft.Web, Sql, Insights, Compute, Network, DevTestLab (auto-shutdown).
+
+**Resources** (region Sweden Central, ADR-015; new ones tagged `project=breakpoint`)
+
+| Resource | Real name / value | Details |
+|---|---|---|
+| Resource group | `rg-coursesmith-prod` | |
+| SQL server | `sql-coursesmith-pv7002.database.windows.net` | **Entra-only auth**; Entra admin = my account (OID `55f31f9f-0735-4cc1-8f56-6ef19190e3f7`) |
+| SQL DB | `breakpoint` | `GP_S_Gen5`, 2 max vCores, min 0.5, **free offer**, exhaustion = **AutoPause**, backup redundancy Local. Never choose "Continue for additional charges" (irreversible) |
+| SQL DB | `slowshop` | same settings as `breakpoint` |
+| SQL firewall | `AllowAzureServices` (0.0.0.0); **`AllowPavloLaptop` = 88.148.151.79** | update the laptop rule when my public IP changes (`az sql server firewall-rule update ... -n AllowPavloLaptop`) |
+| App Service plan | `asp-coursesmith-prod` | Linux B1 — control plane only |
+| Web App | **`app-breakpoint-pv7002.azurewebsites.net`** | `DOTNETCORE:10.0`, https-only, FTPS disabled, min TLS 1.2, HTTP/2, **WebSockets on**, Always On; system MI principalId **`a1bca2ce-fbdc-4e75-bfeb-08ad9100db47`**; health check path **not set yet** (§13.7) |
+| App Service plan | `asp-slowshop-prod` | Linux B1 — Slowshop only |
+| Web App | **`app-slowshop-pv7002.azurewebsites.net`** | same hardening (no WebSockets needed); system MI principalId **`d4277b72-c667-43d4-81b1-bd73942f5d3d`** |
+| Key Vault | `kv-coursesmith-pv7002` (`https://kv-coursesmith-pv7002.vault.azure.net/`) | RBAC |
+| Storage | `stcoursesmithpv7002` | Standard_LRS, private; container **`dataprotection`** |
+| Log Analytics | `log-coursesmith-prod` | cap 0.1 GB/day, 30 days |
+| App Insights | `appi-coursesmith-prod` → platform (`app-breakpoint`); `appi-slowshop-prod` → Slowshop | both workspace-based on `log-coursesmith-prod` |
+| VM | **`vm-bp-agent-01`**, public IP **`57.174.224.32`** | Ubuntu 24.04 LTS (`Ubuntu2404`), **`Standard_B2ats_v2` (2 vCPU, 1 GB RAM, burstable)**, 30 GB StandardSSD, admin user `azureuser`, **SSH key only** (my `~/.ssh/id_ed25519`), **no managed identity**, auto-shutdown 23:00 UTC |
+| NSG | `vm-bp-agent-01NSG` | only inbound rule: `AllowSSHFromPavlo` TCP 22 from **88.148.151.79/32** (update when my IP changes); everything else denied by default |
+| Network | `vm-bp-agent-01VNET`, `vm-bp-agent-01VMNic`, `vm-bp-agent-01PublicIP` (Standard) | created by `az vm create` |
+
+**Role assignments (RBAC)**
+- `app-breakpoint-pv7002` MI → *Key Vault Secrets User* (Key Vault), *Storage Blob Data Contributor* (storage account).
+- `app-slowshop-pv7002` MI → *Key Vault Secrets User* (Key Vault).
+- Me → *Key Vault Secrets Officer*, *Storage Blob Data Contributor*.
+- Azure DevOps service connection identity (`pavlovus7002-pavlovus7002-12bb5a2d-32a6-4fbf-a60f-d3d1912e10a4`, object id `bc84f77d-9724-4516-9986-e3ca80729b38`) → *Contributor* on `rg-coursesmith-prod`.
+
+**Database users (contained, Entra)** — created via portal Query editor
+| DB | User | Roles |
+|---|---|---|
+| `breakpoint` | `app-breakpoint-pv7002` (web app MI) | `db_datareader`, `db_datawriter` |
+| `slowshop` | `app-slowshop-pv7002` (web app MI) | `db_datareader`, `db_datawriter` |
+| both | `pavlovus7002-pavlovus7002-12bb5a2d-…e10a4` (Azure DevOps pipeline identity) | `db_ddladmin`, `db_datareader`, `db_datawriter` — runs EF migration bundles (§15.3) |
+
+T-SQL used (keep in `scripts/sql/grant-managed-identity.sql`):
+```sql
+CREATE USER [app-breakpoint-pv7002] FROM EXTERNAL PROVIDER WITH OBJECT_ID = 'a1bca2ce-fbdc-4e75-bfeb-08ad9100db47';
+ALTER ROLE db_datareader ADD MEMBER [app-breakpoint-pv7002];
+ALTER ROLE db_datawriter ADD MEMBER [app-breakpoint-pv7002];
+-- slowshop DB: same with [app-slowshop-pv7002], OBJECT_ID 'd4277b72-c667-43d4-81b1-bd73942f5d3d'
+-- pipeline identity: the user name MUST equal the service principal display name
+CREATE USER [pavlovus7002-pavlovus7002-12bb5a2d-32a6-4fbf-a60f-d3d1912e10a4] FROM EXTERNAL PROVIDER WITH OBJECT_ID = 'bc84f77d-9724-4516-9986-e3ca80729b38';
+ALTER ROLE db_ddladmin ADD MEMBER [...]; ALTER ROLE db_datareader ADD MEMBER [...]; ALTER ROLE db_datawriter ADD MEMBER [...];
+```
+
+**App settings already set**
+- `app-breakpoint-pv7002`: everything listed in §13.4 (`ConnectionStrings__Default` → DB `breakpoint`, App Insights = `appi-coursesmith-prod`).
+- `app-slowshop-pv7002`: `ASPNETCORE_ENVIRONMENT=Production`, `APPLICATIONINSIGHTS_CONNECTION_STRING` (= `appi-slowshop-prod`), `ConnectionStrings__Default` → DB `slowshop` (same format), `KeyVault__Uri`, `Demo__Regression=false`. **`Verification__Token` not set** (§13.7).
+
+**Azure DevOps**
+- Organization `https://dev.azure.com/pavlovus7002`, private project `pavlovus7002`.
+- Service connection **`azure-coursesmith-prod`**: ARM, **workload identity federation**, scoped to `rg-coursesmith-prod`, id `12bb5a2d-32a6-4fbf-a60f-d3d1912e10a4`; not authorized for all pipelines (first run asks for approval).
+- Parallel jobs page shows Microsoft-hosted **1 job / 1800 min per month**, self-hosted 1 job — **unverified until the first pipeline run.**
+
+**Shape of the commands used** (for Bicep translation later)
+```bash
+az sql db create -g $RG -s $SQL -n breakpoint --edition GeneralPurpose --compute-model Serverless --family Gen5 \
+  --capacity 2 --min-capacity 0.5 --use-free-limit --free-limit-exhaustion-behavior AutoPause --backup-storage-redundancy Local
+az webapp create -g $RG -p asp-coursesmith-prod -n app-breakpoint-pv7002 --runtime 'DOTNETCORE:10.0' --https-only true --assign-identity '[system]'
+az webapp config set -g $RG -n app-breakpoint-pv7002 --web-sockets-enabled true --always-on true --ftps-state Disabled --min-tls-version 1.2 --http20-enabled true
+az appservice plan create -g $RG -n asp-slowshop-prod --is-linux --sku B1
+az monitor app-insights component create --app appi-slowshop-prod -g $RG -l swedencentral --workspace <log-analytics-id>
+az vm create -g $RG -n vm-bp-agent-01 --image Ubuntu2404 --size Standard_B2ats_v2 --admin-username azureuser \
+  --ssh-key-values '<my id_ed25519.pub>' --public-ip-sku Standard --nsg-rule NONE --os-disk-size-gb 30 --storage-sku StandardSSD_LRS
+az network nsg rule create ... -n AllowSSHFromPavlo --priority 100 --source-address-prefixes <my-ip>/32 --destination-port-ranges 22
+az vm auto-shutdown -g $RG -n vm-bp-agent-01 --time 2300
+az role assignment create --assignee-object-id <mi> --assignee-principal-type ServicePrincipal --role 'Key Vault Secrets User' --scope <kv-id>
+```
+
+### 13.7 Remaining infrastructure tasks
+- [ ] **M1:** set App Service health check path `/health/ready` on both web apps **after** the first deployment (setting it before code exists only produces failing probes).
+- [ ] **M1:** Slowshop `Verification__Token` — after creating the Slowshop target in Breakpoint, store the generated token as Key Vault secret `slowshop-verification-token` and reference it: `Verification__Token=@Microsoft.KeyVault(SecretUri=...)`.
+- [ ] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)**.
+- [ ] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval.
+- [ ] **M5:** action group `ag-breakpoint` + alerts (§16.3).
+- [ ] Budget alert ($25/$50) when Cost Management becomes available.
+- [ ] Phase B: Bicep mirroring §13.6 (`what-if` must show no changes); separate migration principal.
+
+---
+
+## 14. Linux VM — load agent
+
+### 14.1 Purpose
+The VM is the **load generator**. Linux work here is real: a long-running network-heavy service, OS limits, firewall, deployment with rollback, troubleshooting under load.
+
+### 14.2 Setup (scripted in `deploy/vm/cloud-init.yaml` + `docs/runbooks/vm-setup.md`)
+1. Ubuntu 24.04 LTS; SSH keys only (`PasswordAuthentication no`, `PermitRootLogin no`); NSG + `ufw default deny incoming; ufw allow from <my-ip> to any port 22; ufw enable`.
+2. `unattended-upgrades` (security), `fail2ban` (sshd), timezone UTC, `chrony` time sync (timestamps matter).
+3. .NET 10 runtime (check: Ubuntu feed vs Microsoft feed for 24.04 — §24).
+4. Service user `bpagent` (no shell, no sudo). Layout:
+   ```
+   /opt/breakpoint-agent/releases/<buildId>/
+   /opt/breakpoint-agent/current -> releases/<buildId>     # atomic symlink switch
+   /etc/breakpoint-agent/agent.env                         # root:bpagent 0640 — ControlPlane__Url, Agent__Id, Agent__Secret
+   ```
+5. systemd unit `breakpoint-agent.service`: `ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll`, `User=bpagent`, `EnvironmentFile=...`, `Restart=always`, `RestartSec=5`, **`LimitNOFILE=65535`**, hardening `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `CapabilityBoundingSet=` (empty), `Type=notify` with `UseSystemd()`.
+6. **Network tuning** (`/etc/sysctl.d/99-breakpoint.conf`): `net.ipv4.ip_local_port_range = 10240 65535`, `net.ipv4.tcp_tw_reuse = 1`, `net.core.somaxconn = 4096`. Each change explained in `docs/runbooks/vm-setup.md` (why ephemeral ports and TIME_WAIT matter for a load generator).
+7. **Defense in depth for IMDS:** `iptables`/`nftables` rule dropping outbound traffic from uid `bpagent` to `169.254.169.254` and `168.63.129.16` (the app-level guard is the primary control; this is the second layer).
+8. Swap 2 GB (memory safety for builds/spikes).
+9. Logs: `journalctl -u breakpoint-agent -f`; journald size limits; (SHOULD) OTel exporter to App Insights with role `breakpoint-agent`.
+
+### 14.3 Deploy & rollback
+- Azure DevOps **Environment `agents` with a VM resource** (the environment registration script installs a lightweight agent that only runs deployment jobs for this environment) → deployment job copies the artifact, runs `deploy.sh`:
+  1. extract to `releases/<buildId>`; 2. switch `current` symlink atomically (`ln -sfn` + `mv -T`); 3. `systemctl restart breakpoint-agent`; 4. wait until the agent heartbeat is visible via control plane API (`/api/admin/agents` with a deploy token) or `systemctl is-active`; 5. keep last 3 releases.
+- `rollback.sh`: point `current` to the previous release, restart.
+- Do not deploy while a run is active: `deploy.sh` checks the agent's local status file `/run/breakpoint-agent/state` and waits (max 10 min) or aborts.
+- Trade-off: the environment deployment agent runs on the load VM → documented; acceptable for portfolio scale.
+
+### 14.4 Linux troubleshooting cheat-sheet (also interview prep)
+- Service: `systemctl status breakpoint-agent`, `journalctl -u breakpoint-agent --since "10 min ago"`.
+- Sockets: `ss -s` (TIME_WAIT counts), `ss -tan state established | wc -l`, `ss -tanp | grep dotnet`.
+- Limits: `cat /proc/$(pidof dotnet)/limits | grep "open files"`, `ls /proc/<pid>/fd | wc -l`.
+- CPU/mem: `top -H -p <pid>`, `free -h`, `vmstat 1`, `dmesg -T | grep -i -E "oom|killed"`.
+- Network: `curl -w "%{time_connect} %{time_starttransfer} %{time_total}\n" -o /dev/null -s <url>`, `dig <host>`, `mtr <host>`.
+- Disk: `df -h`, `du -sh /var/log/journal`.
+- Typical failures to reproduce and document: "too many open files" (forgot `LimitNOFILE`), ephemeral port exhaustion (`Cannot assign requested address`), agent OOM, clock skew.
+
+---
+
+## 15. CI/CD — Azure DevOps
+
+### 15.1 Setup checklist
+- [x] Organization + project (`pavlovus7002`), service connection `azure-coursesmith-prod` with workload identity federation (2026-12-08).
+- [ ] Repo: **GitHub (public, for portfolio)** connected to Azure Pipelines via the GitHub app, *or* Azure Repos mirrored to GitHub — decide on Day 0 (ADR-010).
+- [~] Parallelism: free grant shown but unverified → run a trivial pipeline first; if it fails with "No hosted parallelism has been purchased or granted", submit the request form and use a self-hosted agent meanwhile.
+- [ ] Environments: `production` (approval: me), `agents` (VM resource `vm-bp-agent-01`).
+- [ ] Secret variables: `BreakpointCiToken`, `SlowshopVerificationToken` (or Key Vault-linked variable group).
+
+### 15.2 Pipeline (`pipelines/azure-pipelines.yml`)
+Triggers: PR → `Build` only; `main` → all stages.
+
+1. **Build** (Microsoft-hosted `ubuntu-latest`)
+   - `dotnet restore/build -c Release` (warnings as errors), `dotnet test` (unit + integration; Testcontainers needs Docker — available on hosted Ubuntu agents), publish test results + coverage
+   - `npm ci`, `lint`, `typecheck`, `test`, `build` → copy to `Breakpoint.Api/wwwroot`
+   - `dotnet list package --vulnerable --include-transitive`, `npm audit --audit-level=high`
+   - `dotnet publish` Api, Agent (`-r linux-x64`), Slowshop; `dotnet ef migrations bundle` for both DBs
+   - Artifacts: `api.zip`, `agent.tar.gz`, `slowshop.zip`, `efbundle-breakpoint`, `efbundle-slowshop`, `deploy/vm/*`, `scripts/perf-gate.sh`
+2. **Deploy** (deployment job, environment `production`, approval)
+   - run both migration bundles; deploy `api.zip` → `app-breakpoint-pv7002`, `slowshop.zip` → `app-slowshop-pv7002` (`AzureWebApp@1`)
+   - smoke: `/health/ready` on both with retries (free SQL may be resuming — 2 min budget)
+3. **DeployAgent** (deployment job, environment `agents` VM resource): `deploy.sh` (§14.3); verify heartbeat.
+4. **PerfGate**: `scripts/perf-gate.sh` with `BreakpointCiToken` against the "Slowshop smoke" scenario (2 min ramp 10→60 VUs, p95 < 500 ms, errors < 1 %); fails the pipeline on breach; prints the report URL.
+   - Demo of the gate: PR sets `Demo__Regression=true` via app setting (pipeline variable) → gate fails.
+   - Honest note in README: in a real setup the gate runs against **staging** before production; here Slowshop *is* the system under test and the control plane is the tool, so the gate guards Slowshop's releases.
+
+### 15.3 Migrations in the pipeline
+- Bundles are idempotent (apply only pending migrations) and run before app deploy; failure → stage fails, app not deployed.
+- Phase A: migrations run as the **pipeline's identity** (service connection `azure-coursesmith-prod`), which already has `db_ddladmin` + read/write in both DBs (§13.6). The bundle connects with `Authentication=Active Directory Default` inside an `AzureCLI@2` task, so it uses the service connection's federated credential. **The web apps' identities never get DDL rights.** A dedicated migration principal = Phase B hardening.
+
+---
+
+## 16. Observability & operations
+
+### 16.1 Telemetry
+- Control plane + Slowshop: `AddOpenTelemetry().UseAzureMonitor()` (requests, dependencies, exceptions, logs); cloud role names `breakpoint-api`, `slowshop-api`.
+- Structured logs with message templates and `RunId`/`AgentId` scopes; no PII, no target headers.
+- Custom `Meter("Breakpoint")`: `runs.started`, `runs.completed{verdict}`, `runs.failed{reason}`, `agent.metrics.ingest_ms` (histogram), `agent.heartbeat.lag_s`, `verification.failed`.
+- Custom `ActivitySource("Breakpoint")`: spans for run start checks, metrics ingestion, summary computation.
+- Agent (SHOULD F-20): OTel exporter, role `breakpoint-agent`; **never** emit a span/log per load request (would flood telemetry and cost money).
+- Slowshop under load: sampling explicitly configured (e.g. 10 %) so a test doesn't exceed the 0.1 GB/day cap; documented in `docs/slowshop-bottlenecks.md`.
+
+### 16.2 Health checks
+- `/health/live` (process), `/health/ready` (SQL with short timeout; Blob). Minimal body publicly.
+- App Service health check on `/health/ready` for both apps.
+
+### 16.3 Alerts
+1. **Agent offline**: no heartbeat > 5 min (log/metric alert on `agent.heartbeat.lag_s` or a scheduled KQL query) → email. *(MUST)*
+2. Control plane HTTP 5xx > 5 in 5 min. *(MUST)*
+3. Run failed with `AgentLost` (custom metric) → email. *(SHOULD)*
+4. Availability test on `/health/ready` of the control plane. *(SHOULD)*
+5. Budget alerts. *(when Cost Management is available)*
+
+### 16.4 KQL pack (`docs/kql/`)
+- `runs-by-verdict.kql`, `ingest-latency.kql`, `agent-heartbeat.kql`, `failed-requests.kql`, `trace-by-id.kql`.
+- Slowshop: `slow-dependencies.kql` (p95 by SQL statement/target), `requests-during-run.kql` (parameterised by time window — used in the demo to explain the bottleneck).
+
+### 16.5 Runbooks + incident drill
+- `docs/runbooks/incident.md`: run stuck, agent offline, "too many open files", control plane 5xx, SQL paused/slow resume — symptoms, where to look, fix, rollback.
+- **Incident drill (M5 or Phase B):** break something real (e.g. remove `LimitNOFILE` → run at cap load → agent errors), detect through monitoring, fix, write a blameless postmortem `docs/postmortems/2026-12-xx-agent-fd-limit.md`.
+
+---
+
+## 17. Security checklist (must all be true before calling a feature done)
+
+- [ ] **Target verification** required before any traffic; re-checked at run start; expiry 30 days. [T]
+- [ ] **SSRF guard** at connect time on every connection (agent load + verifier); private/loopback/link-local/IMDS/WireServer/IPv6 equivalents blocked; DNS rebinding covered; no redirects. Table-driven tests for addresses. [T]
+- [ ] **Caps** enforced in control plane and agent; kill switch works. [T]
+- [ ] Owner isolation on every project-scoped query (global filter) + write-path checks; isolation integration test per resource. [T]
+- [ ] Authorization fallback policy = authenticated; anonymous endpoints explicitly marked (`/health/*`, `/r/*` shared API, login).
+- [ ] Cookie `HttpOnly`, `Secure`, `SameSite=Strict`; Data Protection keys persisted.
+- [ ] Antiforgery on unsafe SPA calls; CI/agent endpoints use bearer schemes and are **excluded from cookie auth** (no CSRF surface).
+- [ ] CI tokens and agent secrets: ≥ 256-bit random, shown once, stored as SHA-256 hash, constant-time comparison, revocable/rotatable; prefix stored for lookup.
+- [ ] Rate limiting: login, run start, verification, agent endpoints (per agent), CI endpoints (per token).
+- [ ] Input validation on all DTOs; body size limits (scenario ≤ 64 KB, metrics batch ≤ 1 MB gzip); header-name allowlist rules (FR-04 AC2).
+- [ ] Target headers marked secret: encrypted at rest (F-18), masked, never logged, never in shared reports or AI prompts.
+- [ ] Security headers on the SPA: HSTS, CSP (`default-src 'self'; connect-src 'self' wss:`), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
+- [ ] Secrets only in Key Vault / user-secrets / pipeline secret variables / VM env file with `0640`; secret scanning on GitHub.
+- [ ] Managed identity for Azure resources; VM without managed identity; least-privilege DB roles.
+- [ ] No PII/secrets in logs; ProblemDetails without stack traces in Production.
+- [ ] Dependency vulnerability scans in CI.
+- [ ] Audit log for run start/cancel, kill switch, agent and token management.
+
+---
+
+## 18. Testing strategy
+
+| Level | Tooling | What is worth testing |
+|---|---|---|
+| Unit (Engine) | xUnit | histogram record/merge/percentiles on known data; aggregator second boundaries; scheduler ramp math (VUs at time t); **AddressGuard table tests** (IPv4/IPv6/mapped/edge ranges); rate limiter; CapacityAnalyzer on synthetic series; outcome classification |
+| Agent vs test server | xUnit + in-process Kestrel `TestTargetServer` (configurable delay/status/close-connection) | **accuracy** (100 ms delay → p50 100–110 ms); timeouts counted as `Timeout`; connection refused → `ConnectionError`; cancellation stops VUs within limits; caps never exceeded (count requests/s at the server); no redirect following; refuses private IP target |
+| Integration (Api) | WebApplicationFactory + Testcontainers SQL Server | auth/lockout/antiforgery; **owner isolation per resource**; verification flow (fake target via test server); run lifecycle + state machine; concurrent assignment (two agents, one run); **idempotent metrics ingestion** (same batch twice); watchdog transitions; CI token auth/revocation; kill switch; summary numbers on a known metrics set |
+| Frontend | Vitest + Testing Library | scenario form validation, load-profile preview math, live chart reducer (appending points, late join) |
+| E2E | Playwright (Phase B) | login → create target (dev-verified) → scenario → run against local Slowshop → report visible |
+| Manual | production | the demo script (§21.1) twice before the interview |
+
+Rules: tests assert behaviour, not implementation details; no mocking of EF — real SQL Server in containers; no real Azure in tests (Azurite, test server); each bug → regression test first; **no test may send traffic outside localhost**.
+
+---
+
+## 19. Implementation plan
+
+Daily constraint: keep 1–2 h/day for interview preparation (Bitville second interview **Wed 16.12 11:00**, Kansakoulukatu 3). Check calendar for other calls.
+
+### 19.1 Day 0 — Wed 9.12 evening / Thu 10.12 morning
+- [ ] Read this file once fully; note questions in §24.
+- [ ] Decide ADR-010 (GitHub public + Azure Pipelines recommended); create repo `breakpoint`; add `FULL_CONTEXT.md`, `CLAUDE.md`, `.gitignore`, `.editorconfig`, `Directory.Build.props`.
+- [x] SSH key: existing `~/.ssh/id_ed25519` on my MacBook is used (public part registered on the VM; private key never leaves the laptop).
+- [ ] Local tools: .NET 10 SDK, Node LTS, Docker, Azure CLI, `dotnet-ef`, Git. Check `dotnet --info`, machine architecture (SQL Server container is x64).
+- [x] Azure infrastructure provisioned (§13.6), SSH key registered on the VM.
+- [ ] Test SSH: `ssh azureuser@57.174.224.32` (start the VM first if it was auto-shut down).
+
+### 19.2 Milestones (Phase A)
+
+**M1 — Walking skeleton, deployed (Thu 10.12)**
+- T1.1 Solution scaffold: Api, Contracts, Engine, Agent, Slowshop, test projects, `Directory.Build.props` (nullable, warnings as errors), ProblemDetails, health checks, OpenAPI, OTel.
+- T1.2 Minimal SPA in `wwwroot` calling `/api/auth/me` (401 handled).
+- T1.3 Slowshop: products endpoints + seed + verification file endpoint.
+- T1.4 Pipeline: build + test + deploy Api and Slowshop + migrations + smoke. First pipeline run verifies hosted parallelism.
+- **DoD:** both apps live; `/health/ready` green against Azure SQL via managed identity; telemetry visible in both App Insights.
+
+**M2 — Accounts, projects, targets, scenarios (Fri 11.12)**
+- T2.1 Identity + cookie auth + antiforgery + lockout + rate limit; Admin user creation; seed.
+- T2.2 Projects with owner isolation (global filter) + isolation tests.
+- T2.3 Targets + HTTP-file verification + `AddressGuard` (used by verifier) + tests.
+- T2.4 Scenario model in Contracts, validation, CRUD; UI: target page + scenario editor with load-profile preview.
+- **DoD:** in prod I can create and verify the Slowshop target and save a valid scenario; FR-01–FR-04 [T] pass in CI.
+
+**M3 — Engine + agent + run lifecycle (Sat 12.12)** ← hardest day
+- T3.1 Engine: histogram (decide HdrHistogram vs own), aggregator, scheduler, VU loop, HTTP executor with `ConnectCallback` guard, rate limiter; accuracy tests vs `TestTargetServer`.
+- T3.2 Agent: pull loop, heartbeat, metrics posting with retries, cancel via `continue=false`, stop when control plane unreachable.
+- T3.3 Control plane: agent auth, job assignment (atomic), metrics ingestion (idempotent upsert), state machine, watchdog, start/cancel endpoints, kill switch.
+- T3.4 VM: cloud-init, systemd unit, limits/sysctl, firewall, manual deploy of the agent; run a real test against Slowshop from the VM.
+- **DoD:** run started via API executes on the VM against Slowshop, per-second rows appear, cancel works, watchdog marks a killed agent `AgentLost`.
+
+**M4 — Live view + report (Sun 13.12)**
+- T4.1 SignalR hub with ownership check; live charts (rps+VUs, p50/p95/p99 with threshold line, error rate); late-join history.
+- T4.2 Summary computation (histogram merge), threshold verdict, CapacityAnalyzer + tests, per-step and error tables, capacity sentence.
+- T4.3 Runs list, stop button, status badges.
+- **DoD:** a ramp run against Slowshop `/api/products/search` shows the capacity point clearly; numbers in report match charts.
+
+**M5 — CI gate + polish + ops (Mon 14.12, freeze 18:00)**
+- T5.1 CI tokens + `/api/ci/runs` + `perf-gate.sh` + `PerfGate` stage + `DeployAgent` stage (Environment VM resource); demonstrate fail/pass with `Demo__Regression`.
+- T5.2 (SHOULD) Baseline comparison; (SHOULD) App Insights link; (SHOULD) share link.
+- T5.3 Alerts (agent offline, 5xx); KQL pack (≥ 3 queries); `incident.md`; `docs/slowshop-bottlenecks.md`.
+- T5.4 README (§21.3) with architecture diagram, screenshots; demo data prepared (2 baseline runs, 1 failed CI run).
+- **DoD:** demo script (§21.1) runs end-to-end on production twice.
+
+**Tue 15.12 — no new code.** Rehearse the demo; read through every slice; answer §21.2 aloud in English; warm up SQL before demo; start the VM in the morning of 16.12.
+
+### 19.3 Progress tracker (update as you go)
+
+| Milestone | Status | Notes / date |
+|---|---|---|
+| Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
+| Day 0 (repo, local tools) | ☐ | |
+| M1 Walking skeleton | ☐ | |
+| M2 Accounts/targets/scenarios | ☐ | |
+| M3 Engine + agent + lifecycle | ☐ | |
+| M4 Live view + report | ☐ | |
+| M5 CI gate + polish + ops | ☐ | |
+| Phase B items | ☐ | |
+
+### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
+F-16 value extraction, F-17 DNS TXT, F-18 encrypted secret headers, F-19 open model (+ coordinated omission correction), F-20 agent telemetry, F-21 trend chart, F-22 open registration + quotas, F-23 report export, separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
+
+---
+
+## 20. Extensions backlog (Phase C, prioritized)
+
+| # | Extension | Why it's valuable |
+|---|---|---|
+| E1 | **Distributed agents**: N agents share one run (VUs split, metrics merged by histogram) | the classic scaling question; the data model already supports it (merge histograms) |
+| E2 | **Multi-region**: second agent VM in another region; latency per region | shows network effects; realistic for global apps |
+| E3 | **Import from OpenAPI / HAR** (browser recording) to generate scenarios | removes the most tedious part for users |
+| E4 | **Data-driven scenarios** (CSV of users/products), random/sequence variables | realistic load instead of hitting one cached URL |
+| E5 | **Server-side breakdown** via App Insights/Log Analytics query API: show the target's slowest dependencies inside the report | turns "it's slow" into "this SQL query is slow" automatically |
+| E6 | **On-demand agents**: control plane starts/stops (or creates/deletes) the VM via Azure Resource Manager; later Azure Container Instances | cost: pay only while testing |
+| E7 | **AI explanation** of reports (FR-14) with strict data minimization | helps non-experts read results |
+| E8 | **Scheduled runs + trend dashboards** (nightly performance tracking, regression alerts) | continuous performance monitoring |
+| E9 | **Deployment slots + swap** for the control plane, zero-downtime | production practice |
+| E10 | **Teams/workspaces** with roles and invitations | multi-user SaaS shape |
+| E11 | **WebSocket / gRPC / SignalR target scenarios** | beyond plain HTTP |
+| E12 | **Chaos mode** for Slowshop (inject latency/errors on demand) and "find the bottleneck" training game | ties to the "Break Production" idea; great demo |
+| E13 | **k6 script import/export** | interoperability with the most popular tool |
+| E14 | **CLI** (`dotnet tool install breakpoint`) for local runs and CI | developer experience |
+| E15 | **Azure SignalR Service** + scale-out of the control plane | when more than one instance is needed |
+| E16 | **Containerised agent** (Docker image, Kubernetes job) | modern deployment model |
+| E17 | **PDF report with branding** for clients | consultancy use case |
+
+---
+
+## 21. Interview & portfolio usage
+
+### 21.1 Demo script (≈ 3–4 minutes, production URL)
+0. Before: VM started, both SQL DBs warmed up, baseline run exists, tabs pre-opened.
+1. **Problem in one sentence** (15 s): "Before a release a team wants to know: will the app survive the expected traffic, and did this release make it slower?"
+2. Target page: Slowshop is verified — explain why verification exists (15 s).
+3. Scenario: 3 steps (list products → search → order), ramp 10 → 200 VUs over 3 min, thresholds p95 < 500 ms, errors < 1 % (20 s).
+4. **Start run, watch live** (60–90 s): rps grows with users, then p95 bends upward and rps plateaus.
+5. **Report** (30 s): "Slowshop handled ~X users / ~Y req/s within SLO; above that p95 rose to Z" + step table: search is the slowest.
+6. **Why?** (30 s): open Slowshop App Insights for the run window → slow SQL dependency on search (full scan). Mention the fix (index / full-text).
+7. **CI gate** (30 s): Azure DevOps run where `PerfGate` failed after the regression commit, and the next one passed.
+8. (If asked) VM: `systemctl status breakpoint-agent`, `ss -s` during a run.
+For a non-technical interviewer stop after step 5 and offer the rest.
+
+### 21.2 Likely questions — be ready to answer without notes
+- Why percentiles and not averages? Why can't you average p95s? (→ histograms, merge)
+- What is the difference between a closed and an open load model? What is coordinated omission?
+- Little's law — how do VUs, throughput and response time relate? Why does rps plateau?
+- Why is the agent a separate machine? Why pull instead of push? How does cancel reach the agent?
+- How do you stop someone from using this to attack a site? (verification, re-check, caps, SSRF, kill switch, audit, ROE)
+- What is SSRF and why is 169.254.169.254 special in Azure? What is DNS rebinding?
+- Why `SocketsHttpHandler` per run? What is socket exhaustion and `TIME_WAIT`? What is `PooledConnectionLifetime` for?
+- What happens if the agent crashes mid-run? If the control plane restarts mid-run? (watchdog, idempotent ingestion, agent stops when unreachable)
+- How would you scale to 10 agents / 100 000 rps? (E1, merge histograms, sharding, Service Bus/Event Hubs for metrics, Azure SignalR)
+- Why does sync-over-async kill throughput under load? (thread-pool starvation)
+- What's an N+1 query and how did you see it in telemetry?
+- Why not Azure Load Testing / k6? (learning the internals, focused UX; would use managed services in a company)
+- Why SQL as a queue? When would you switch? Why free-tier SQL and what are its limits?
+- How did you use Claude Code, and how did you make sure the code and the numbers are correct? (accuracy tests, review rules, §0.2)
+
+### 21.3 README outline (public)
+Title + one-line pitch → live demo link + shared demo report link → GIF of a live run → what it does (4 bullets) → architecture diagram → tech stack → **safety design** (verification, SSRF, caps, ROE) → load model & accuracy (closed model, coordinated omission, accuracy test results) → CI/CD & performance gate → infrastructure & Linux agent → observability → testing → Slowshop bottlenecks (what telemetry showed, fixes) → limitations & trade-offs → roadmap (§20) → **"How this was built"**: personal project, Dec 2026, AI-assisted development (Claude Code) under explicit review rules; all code reviewed and understood by me.
+
+### 21.4 Learning notes (fill in during development)
+- [ ] C#: `async/await`, `Task` vs `ValueTask`, `CancellationToken` linking, `Channel<T>`, `Interlocked`, `Stopwatch.GetTimestamp`, `Span<T>` basics, records, nullable reference types
+- [ ] .NET networking: `HttpClient`/`SocketsHttpHandler` lifetime, connection pooling, `ConnectCallback`, HTTP/1.1 vs HTTP/2, DNS caching, TLS handshake cost
+- [ ] ASP.NET Core: middleware order, auth schemes (cookie + custom bearer + agent), policies, antiforgery, rate limiting, SignalR groups and auth, BackgroundService + `IServiceScopeFactory`, Options validation
+- [ ] EF Core: global query filters, concurrency tokens, upsert patterns, `ExecuteUpdate`, JSON columns, migrations & bundles
+- [ ] Performance concepts: percentiles, histograms (HDR), Little's law, closed vs open model, coordinated omission, saturation, thread-pool starvation, N+1
+- [ ] Security: SSRF + DNS rebinding, IMDS, token hashing & constant-time compare, CSRF vs bearer auth
+- [ ] Azure: App Service (Linux) + WebSockets + health check, managed identity, Azure SQL free offer & Entra auth, App Insights/KQL, alerts, VM + NSG
+- [ ] Azure DevOps: stages/jobs/deployment jobs, Environments with VM resources, approvals, secret variables, workload identity service connections
+- [ ] Linux: systemd units & hardening, `LimitNOFILE`, sysctl network tuning, `ss`, journald, ufw/nftables, cloud-init
+
+### 21.5 The Azure / DevOps setup in plain words (interview-ready)
+**Honesty line:** the base infrastructure was provisioned with Azure CLI in Cloud Shell together with an AI assistant (I logged in and approved everything); I can explain every decision.
+
+**Big picture:** browser → control plane (App Service) → SQL (runs, metrics), Blob (keys), App Insights (telemetry). A Linux VM runs the load agent, which pulls jobs from the control plane and sends load to Slowshop (separate App Service plan) — the system under test with its own database and telemetry. Azure DevOps builds, deploys everything (including the agent to the VM) and runs a performance gate.
+
+**Why each piece:** Free Trial + spending limit (no surprise charges); serverless free SQL (pay-per-use, auto-pause; cold start trade-off); Entra-only SQL auth + managed identity (no passwords anywhere); App Service = PaaS for web apps; **VM for the agent** because a load generator needs OS-level control (file descriptors, ports) and must not share CPU with what it measures; separate plan for Slowshop so load never hits the tool itself; Key Vault with RBAC (least privilege); App Insights with a daily cap (cost); OIDC service connection scoped to one RG (no secrets, small blast radius).
+
+**Known compromises (say them first):** SQL firewall `AllowAzureServices` instead of Private Endpoint; one environment/region; resources created by CLI before Bicep; single agent; closed load model (coordinated omission) in Phase A; VM also hosts the deployment agent.
+
+**What I'd change for real production:** Private Endpoints + VNet, separate staging, Bicep/Terraform from day one, managed/ephemeral agents (containers) started on demand, open-model engine, Azure SignalR Service, separate migration identity, alerts + on-call runbooks.
+
+---
+
+## 22. Decision Log (ADR summaries; full ADRs in `docs/adr/`)
+
+| ID | Date | Decision | Alternatives considered | Reason |
+|---|---|---|---|---|
+| ADR-001 | 2026-12-08 | Control plane is a modular monolith (one deployable) | microservices | small scope; simplest to operate. *Amended by ADR-020: the agent is a separate process.* |
+| ADR-002 | 2026-12-08 | ASP.NET Core **controllers** | Minimal APIs | closest to typical enterprise codebases; explicit attributes |
+| ADR-003 | 2026-12-08 | Cookie auth (Identity) + antiforgery for the same-origin SPA | JWT in localStorage; external IdP | no token storage in JS; built-in lockout/hashing |
+| ADR-004 | 2026-12-08 | Vertical slices; EF DbContext used directly; no MediatR/AutoMapper/repositories | Clean Architecture multi-project | fewer layers; EF is already UoW + repository |
+| ADR-005 | 2026-12-08 | Migrations via EF bundle in pipeline, never at startup in prod | `Database.Migrate()` at startup | controlled, fails the deploy instead of the app |
+| ADR-006 | 2026-12-08 | Immutable JSON snapshot — *reused:* a run stores the scenario snapshot it executed | reference to mutable scenario | results stay explainable after edits |
+| ADR-007 | 2026-12-08 | SQL table as the job queue (runs) with atomic claim | Service Bus / Storage Queue | one agent, low volume; fewer resources/costs |
+| ADR-008 | 2026-12-08 | Managed identity for SQL/Blob/Key Vault | connection strings with passwords | no secrets to rotate or leak |
+| ADR-009 | 2026-12-08 | Bicep for IaC | Terraform; portal | Azure-native, no state file. *See ADR-018 for timing.* |
+| ADR-010 | TBD | Repo hosting: GitHub (public) + Azure Pipelines **or** Azure Repos | — | decide on Day 0 |
+| ADR-012 | 2026-12-08 | .NET 10 LTS | .NET 11 (STS) | LTS support; App Service Linux supports .NET 10 |
+| ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
+| ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
+| ADR-016 | 2026-12-08 | DevOps → Azure via workload identity federation, scoped to the RG, not authorized for all pipelines | SP with secret; subscription scope | no secret; small blast radius; explicit pipeline authorization |
+| ADR-017 | 2026-12-08 | SQL firewall `AllowAzureServices` + Entra-only auth | Private Endpoint + VNet | cost/time; known compromise documented |
+| ADR-018 | 2026-12-08 | Infra created manually with `az` first; Bicep mirrors it later | Bicep first | time pressure; drift checked with `what-if` |
+| ADR-019 | 2026-12-09 | **Project topic: load & performance testing platform (Breakpoint)** | e-learning authoring tool; code auto-grader; incident management platform; codebase analytics; release-notes generator | demo understood by non-technical interviewers; every stack part used for a real reason (Linux VM as load generator, DevOps performance gate, monitoring for root cause); maps to "maintaining customer apps / catching regressions before release" |
+| ADR-020 | 2026-12-09 | Agent is a separate .NET Worker Service on its own VM, **pull-based** HTTPS protocol; cancel via metrics response | agent inside control plane; push (control plane → agent) | measurement isolation; no inbound ports on the VM; same pattern as CI agents; simpler security |
+| ADR-021 | 2026-12-09 | Closed model (virtual users) first; open model (arrival rate) in Phase B | open model first | closed model is simpler and maps to "N users"; coordinated omission documented honestly |
+| ADR-022 | 2026-12-09 | Per-second, per-step **histograms** (µs, 3 significant digits); no raw per-request storage | store every request; store only averages | exact percentile merging, bounded storage, fits free SQL. Library: HdrHistogram if healthy for .NET 10, else own implementation (decide in M3) |
+| ADR-023 | 2026-12-09 | Ownership verification via HTTP file (DNS TXT later), re-checked at every run start | no verification; one-time verification | abuse prevention; ownership can change; `*.azurewebsites.net` hosts can't add DNS records but can serve a file |
+| ADR-024 | 2026-12-09 | Demo target Slowshop on its **own** App Service plan | same plan as control plane | load would starve the control plane and distort the demo |
+| ADR-025 | 2026-12-09 | Internal resource names keep the legacy prefix `coursesmith` (RG, SQL server, Key Vault, storage, logs, service connection); public web app names use `breakpoint`/`slowshop`. **VM without managed identity** | recreate everything with new names | Azure resources cannot be renamed; recreating the RG would also require a new service connection; internal names are invisible to users. No MI on VM → IMDS has nothing valuable even if the SSRF guard failed |
+| ADR-028 | 2026-12-09 | Agent VM size `Standard_B2ats_v2` (2 vCPU, 1 GB, burstable, ≈ $7/month) + 2 GB swap | `Standard_B2s` (≈ $32/month), `Standard_B2als_v2` (4 GB, ≈ $28/month) | cheapest 2-vCPU option; tests are short (≤ 10 min) so burst credits suffice; resize to `B2als_v2` if memory/CPU limits distort results (agent CPU monitor flags it) |
+| ADR-026 | 2026-12-09 | Hard caps (200 VUs, 300 rps, 600 s, 1 run/agent), only verified targets, positioned as capacity/SLO testing | no caps | Microsoft Cloud penetration-testing rules prohibit DoS testing; caps also protect cost and the demo target |
+| ADR-027 | 2026-12-09 | Closed registration in Phase A (Admin creates users) | open registration | a public load tool attracts abuse; open registration needs quotas + email confirmation (F-22) |
+
+*(Add new rows whenever a decision changes. Never delete old rows — mark them "Superseded by ADR-0xx".)*
+
+---
+
+## 23. Risks & mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| **M3 (engine + agent) is the hardest day** | no working core by Sunday | engine first with tests vs local test server; VM setup scripted; cut order §3 |
+| Measurement inaccuracy (agent overhead, GC, CPU saturation) | wrong numbers in the demo | accuracy test in CI; agent CPU monitor + "unreliable" flag; Server GC; avoid allocations in hot path |
+| Misuse / legal (load testing third-party sites) | account suspension, harm to others | verification + re-check, caps, SSRF guard, closed registration, kill switch, audit, ROE-compliant positioning (ADR-026) |
+| SSRF to IMDS/WireServer from the agent | credential/metadata leak | connect-time AddressGuard, no redirects, VM without MI, nftables second layer, tests |
+| Hosted parallelism not working | pipeline can't run | first pipeline in M1; fallback self-hosted agent on laptop |
+| Free SQL auto-pause → slow first requests | flaky smoke tests/demo | retries; warm-up before demo; no 24/7 pollers |
+| Telemetry volume during load tests | daily cap hit → no telemetry in the demo | sampling on Slowshop; no per-request agent telemetry; cap visible in runbook |
+| VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle; budget alert |
+| **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decide before: PAYG with VM deallocated, or export video/screenshots and delete RG |
+| B1 Slowshop behaves differently day to day (noisy neighbours, cold starts) | inconsistent demo numbers | warm-up run before the demo; compare against baseline from the same day; mention variability honestly |
+| Scope too big for 5 days | half-finished demo | MUST list is the product; SHOULDs are optional; freeze Mon 18:00 |
+| Code generated faster than understood | weak interview answers | §0.2 review rules; learning notes; Tuesday read-through |
+| No direct e-learning domain fit with Bitville | weaker "I know your business" angle | story: consultancies maintaining client apps need exactly this before releases |
+
+---
+
+## 24. Open questions & assumptions (verify, then move answers into the relevant section)
+
+- [ ] Is 1 GB RAM (`B2ats_v2`) enough for the agent at cap load? Measure in M3; resize if not (ADR-028).
+- [ ] `HdrHistogram` NuGet: maintained? works on .NET 10? Otherwise own histogram (ADR-022).
+- [ ] .NET 10 runtime installation on Ubuntu 24.04 (Ubuntu feed vs Microsoft feed).
+- [ ] App Service B1: WebSockets + Always On available (expected yes) — verify SignalR works through it.
+- [ ] Azure DevOps Environment VM resource with a personal MSA-based org — registration script works on Ubuntu 24.04?
+- [ ] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? If not → `Active Directory Managed Identity`.
+- [ ] Hosted parallelism really runs (first pipeline).
+- [ ] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README.
+- [ ] GitHub vs Azure Repos (ADR-010).
+- [ ] Product name "Breakpoint" — conflicts with existing products? (working title)
+- [ ] OS/architecture of my laptop (SQL Server container is x64).
+
+---
+
+## 25. Glossary
+
+- **Load test** — sending a controlled amount of traffic to a system to measure behaviour under expected/peak load. **Stress test** — increasing load to find the limit. **Soak test** — moderate load for a long time (leaks).
+- **Virtual user (VU)** — a simulated user executing the scenario in a loop.
+- **Closed model** — fixed number of concurrent users; new requests start only after previous ones finish. **Open model** — requests arrive at a fixed rate regardless of responses (closer to real internet traffic).
+- **Throughput (rps)** — requests completed per second.
+- **Latency percentiles (p50/p95/p99)** — the value below which 50/95/99 % of requests completed. p95 = "1 in 20 requests is slower than this".
+- **Histogram (HDR)** — compact structure storing counts of values in buckets with bounded relative error; histograms can be merged exactly.
+- **Little's law** — `L = λ × W` (concurrency = throughput × time in system).
+- **Coordinated omission** — measurement error where a load generator waits for slow responses and therefore under-samples bad latency.
+- **Saturation / capacity point** — load level where adding more load no longer increases throughput and latency rises sharply.
+- **SLO** — service level objective, e.g. "p95 < 500 ms and errors < 1 %".
+- **Performance gate** — CI step that fails a release when performance thresholds are breached or performance regressed versus a baseline.
+- **SSRF** — server-side request forgery: tricking a server into sending requests to internal addresses. **IMDS** — Azure Instance Metadata Service at `169.254.169.254`, can issue managed identity tokens to the VM. **DNS rebinding** — a hostname resolves to a public IP at validation time and to a private IP at connect time.
+- **TIME_WAIT / ephemeral ports** — closed TCP connections linger; a load generator opening many connections can run out of local ports.
+- **N+1 query** — one query for a list plus one extra query per item.
+- **Thread-pool starvation** — blocking calls (`.Result`) occupy thread-pool threads, so new work waits; latency explodes under load.
