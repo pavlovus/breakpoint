@@ -1,0 +1,49 @@
+# --- .NET build output ---
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+*.trx
+coverage*.xml
+coverage*.json
+*.coverage
+efbundle*
+*.user
+*.suo
+*.rsuser
+
+# --- Frontend ---
+node_modules/
+web/dist/
+web/coverage/
+*.tsbuildinfo
+# The SPA is built into the API's wwwroot by the pipeline (§6.4, §15.2); never commit the build output.
+src/Breakpoint.Api/wwwroot/
+
+# --- Secrets & local config (§13.2, §17: secrets never in git) ---
+.env
+.env.*
+!.env.example
+*.env
+appsettings.*.local.json
+*.pfx
+*.pem
+*.key
+
+# --- Local Azure emulators ---
+__azurite_db*
+__blobstorage__/
+__queuestorage__/
+
+# --- IDEs / OS ---
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+
+# --- Playwright (Phase B) ---
+playwright-report/
+test-results/
