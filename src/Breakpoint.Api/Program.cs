@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using Breakpoint.Api.Data;
+using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
@@ -19,7 +21,9 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddControllers(options =>
     // Every unsafe (POST/PUT/PATCH/DELETE) action validates the antiforgery header (FR-01 AC3).
     // Agent and CI controllers opt out with [IgnoreAntiforgeryToken]: they use bearer schemes, not cookies.
-    options.Filters.Add<ValidateAntiforgeryFilter>());
+    options.Filters.Add<ValidateAntiforgeryFilter>())
+    // Enums travel as names ("Verified"), which the SPA and CI scripts can read without a lookup table.
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddPlatformTelemetry(builder.Configuration);
@@ -28,6 +32,7 @@ builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("sql", tags: ["ready"]);
 
 builder.Services.AddPlatformAuth(builder.Configuration);
+builder.Services.AddTargets(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
