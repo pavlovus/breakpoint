@@ -1,0 +1,36 @@
+namespace Breakpoint.Api.Data.Entities;
+
+/// <summary>An origin (scheme + host + port) the owner proved they control (FR-03).</summary>
+public sealed class Target
+{
+    public Guid Id { get; init; } = Guid.CreateVersion7();
+
+    public required Guid ProjectId { get; init; }
+
+    /// <summary>Navigation used by the owner query filter.</summary>
+    public Project Project { get; init; } = null!;
+
+    /// <summary>Canonical form, e.g. <c>https://app-slowshop-pv7002.azurewebsites.net</c>.</summary>
+    public required string Origin { get; init; }
+
+    /// <summary>Not a secret (it gets published on the target), but random so nobody else can claim the origin.</summary>
+    public required string VerificationToken { get; init; }
+
+    public VerificationMethod VerificationMethod { get; set; } = VerificationMethod.HttpFile;
+
+    public DateTimeOffset? VerifiedAt { get; set; }
+
+    public DateTimeOffset? VerificationExpiresAt { get; set; }
+
+    public DateTimeOffset? LastVerificationAttemptAt { get; set; }
+
+    /// <summary>Human-readable reason of the last failed attempt, shown in the UI (FR-03 AC7).</summary>
+    public string? LastVerificationError { get; set; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+}
+
+public enum VerificationMethod
+{
+    HttpFile,
+}

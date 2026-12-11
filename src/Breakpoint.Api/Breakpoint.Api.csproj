@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Breakpoint.Contracts\Breakpoint.Contracts.csproj" />
+    <ProjectReference Include="..\Breakpoint.Engine\Breakpoint.Engine.csproj" />
   </ItemGroup>
 </Project>
