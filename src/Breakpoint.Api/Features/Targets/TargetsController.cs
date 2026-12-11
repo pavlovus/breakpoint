@@ -109,8 +109,17 @@ public sealed class TargetsController(
     [HttpDelete("api/targets/{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
+        var scenarios = await db.Scenarios.CountAsync(s => s.TargetId == id, cancellationToken);
+        if (scenarios > 0)
+        {
+            return Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: $"This target is used by {scenarios} scenario(s). Delete or move them first.");
+        }
+
         var deleted = await db.Targets.Where(t => t.Id == id).ExecuteDeleteAsync(cancellationToken);
         return deleted == 0 ? NotFound() : NoContent();
     }
