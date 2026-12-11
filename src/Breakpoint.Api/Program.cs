@@ -1,7 +1,5 @@
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Infrastructure;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
@@ -14,7 +12,10 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     // Retries cover transient Azure SQL errors, including "database is resuming" on the free serverless tier.
     options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options =>
+    // Every unsafe (POST/PUT/PATCH/DELETE) action validates the antiforgery header (FR-01 AC3).
+    // Agent and CI controllers opt out with [IgnoreAntiforgeryToken]: they use bearer schemes, not cookies.
+    options.Filters.Add<ValidateAntiforgeryFilter>());
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddPlatformTelemetry(builder.Configuration);
@@ -22,32 +23,11 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("sql", tags: ["ready"]);
 
-// Cookie auth skeleton; ASP.NET Core Identity plugs into this scheme in M2 (T2.1).
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(options =>
-    {
-        options.Cookie.Name = "bp_auth";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        // An API must answer 401/403, not redirect to a login page; the SPA handles navigation.
-        options.Events.OnRedirectToLogin = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        };
-        options.Events.OnRedirectToAccessDenied = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return Task.CompletedTask;
-        };
-    });
-
-// Secure by default: every endpoint requires an authenticated user unless marked [AllowAnonymous] (§17).
-builder.Services.AddAuthorizationBuilder()
-    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+builder.Services.AddPlatformAuth(builder.Configuration);
 
 var app = builder.Build();
+
+app.UseForwardedHeaders();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -58,6 +38,7 @@ app.UseStaticFiles();
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 if (app.Environment.IsDevelopment())
 {
@@ -77,4 +58,6 @@ app.MapFallback("/api/{**path}", () => Results.Problem(statusCode: StatusCodes.S
 // Client-side routes (/projects/..., /runs/...) are served the SPA shell.
 app.MapFallbackToFile("index.html").AllowAnonymous();
 
-app.Run();
+await app.SeedIdentityAsync();
+
+await app.RunAsync();
