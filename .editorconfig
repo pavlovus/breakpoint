@@ -26,6 +26,8 @@ indent_size = 2
 # Namespaces & usings
 csharp_style_namespace_declarations = file_scoped:warning
 dotnet_sort_system_directives_first = true
+# Unused usings fail the build (needs GenerateDocumentationFile=true, set in Directory.Build.props)
+dotnet_diagnostic.IDE0005.severity = warning
 csharp_using_directive_placement = outside_namespace:warning
 
 # var
