@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.3 — 2026-12-11. M1 code complete (control plane skeleton, Slowshop, SPA skeleton, pipeline YAML); first deployment pending (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.4 — 2026-12-12. M1 code complete, first deployment pending; M2 code complete (Identity, projects, targets + verification + SSRF guard, scenarios, UI) (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -329,10 +329,10 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 
 **Frontend**
 - Node 22/24 LTS, React 19, TypeScript 7 (strict + `noUncheckedIndexedAccess`), Vite 8, **oxlint** (the Vite template's linter; ESLint not used) — ADR-030
-- React Router, TanStack Query, React Hook Form + Zod, Tailwind CSS
+- React Router, TanStack Query, React Hook Form + Zod (glued by `@hookform/resolvers`), Tailwind CSS
 - `@microsoft/signalr`
 - Recharts (live charts at 1 point/s × ≤ 600 s is well within its limits; switch to uPlot only if measured slow → ADR)
-- `openapi-typescript` (types from the OpenAPI document)
+- `openapi-typescript` (types from the OpenAPI document) — *not added yet: M2 uses hand-written types in `web/src/api/types.ts`; generate them once the API surface settles (Phase B)*
 - Vitest + Testing Library; Playwright (E2E, Phase B)
 
 **Infra / Ops**
@@ -390,7 +390,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 | `AppUser` (Identity) | Id, Email, DisplayName | roles: Admin, User |
 | `Project` | Id, OwnerId, Name, CreatedAt | owner isolation (global query filter by current user, Admin bypass explicit) |
 | `Target` | Id, ProjectId, Origin, VerificationToken, VerificationMethod, VerifiedAt, VerificationExpiresAt, AppInsightsLink? | unique (ProjectId, Origin) |
-| `Scenario` | Id, ProjectId, TargetId, Name, Definition (JSON column), Version (int), RowVersion, UpdatedAt | Definition = steps + stages + thresholds + timeout |
+| `Scenario` | Id, ProjectId, TargetId, Name, Definition (JSON column), Version (int), RowVersion, UpdatedAt | Definition = steps + stages + thresholds + timeout; `nvarchar(max)` + `CHECK (ISJSON(...) = 1)`; FK to Target is NO ACTION (second cascade path) → deleting a used target answers 409 |
 | `Run` | Id, ProjectId, ScenarioId, ScenarioSnapshot (JSON), Status, CancelRequested, Trigger (Manual/CI), Label, AgentId?, QueuedAt, StartedAt, EndedAt, PlannedDurationSeconds, FailureReason?, Verdict?, IsBaseline, RowVersion | status changes only via `RunStateMachine` |
 | `RunSecond` | RunId, StepIndex (−1 = all steps), Second, Requests, Successes, HttpErrors, Timeouts, ConnectionErrors, ActiveVUs, P50Us, P95Us, P99Us, MaxUs, Histogram (varbinary) | PK (RunId, StepIndex, Second) → idempotent upsert |
 | `RunStatusCode` | RunId, StepIndex, StatusCode, Count | aggregated on completion |
@@ -428,10 +428,11 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 
 **UI API (cookie auth + antiforgery)**
 ```
+GET    /api/auth/antiforgery                      (sets the readable XSRF-TOKEN cookie; SPA echoes it in X-XSRF-TOKEN)
 POST   /api/auth/login | /api/auth/logout        GET /api/auth/me
-GET    /api/projects                              POST /api/projects       PUT/DELETE /api/projects/{id}
+GET    /api/projects                              POST /api/projects       GET/PUT/DELETE /api/projects/{id}
 GET    /api/projects/{id}/targets                 POST /api/projects/{id}/targets
-POST   /api/targets/{id}/verify                   DELETE /api/targets/{id}
+GET    /api/targets/{id}                          POST /api/targets/{id}/verify   DELETE /api/targets/{id} (409 if scenarios use it)
 GET    /api/projects/{id}/scenarios               POST /api/projects/{id}/scenarios
 GET    /api/scenarios/{id}                        PUT /api/scenarios/{id}  DELETE /api/scenarios/{id}
 POST   /api/scenarios/{id}/runs                   (start run)
@@ -445,7 +446,8 @@ GET    /api/projects/{id}/ci-tokens               POST .../ci-tokens   DELETE /a
 ```
 **Admin**
 ```
-POST /api/admin/users      GET/POST /api/admin/agents     POST /api/admin/agents/{id}/rotate|disable
+GET/POST /api/admin/users GET /api/admin/projects (read-only, FR-02 AC3)
+GET/POST /api/admin/agents     POST /api/admin/agents/{id}/rotate|disable
 POST /api/admin/kill-switch { enabled }                   GET /api/admin/audit?page=
 ```
 **CI API (Bearer CI token)**
@@ -583,6 +585,8 @@ Safety__MaxDurationSeconds=600
 Safety__MaxRunsPerUserPerDay=20
 Agents__HeartbeatTimeoutSeconds=30
 ```
+Bootstrap of the first Admin (closed registration, ADR-027): `Bootstrap__AdminEmail` + `Bootstrap__AdminPassword` (Key Vault reference) — created at startup if missing; remove the password setting after the first login. Development only: `DevSeed__Password` (user-secrets) seeds `admin@`/`user@breakpoint.local` + a demo project with the local Slowshop as a pre-verified target.
+`Targets__AllowHttp` / `Targets__AllowLoopback` / `Targets__AllowedPorts` exist for local development and tests; the API **refuses to start** with them outside Development/Testing.
 Slowshop: `ConnectionStrings__Default` (DB `slowshop`), `APPLICATIONINSIGHTS_CONNECTION_STRING=<appi-slowshop-prod>`, `Verification__Token=@Microsoft.KeyVault(...)`, `Demo__Regression=false`.
 Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast on missing config.
 
@@ -879,7 +883,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
 | Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; .NET 10 SDK + SSH test pending |
 | M1 Walking skeleton | 🟡 | 2026-12-11: T1.1–T1.3 done + pipeline YAML (T1.4); 24 .NET + 3 web tests green; local E2E OK. Pending (manual): create the Azure DevOps pipeline from `pipelines/azure-pipelines.yml`, first run, health check path, App Insights check |
-| M2 Accounts/targets/scenarios | ☐ | |
+| M2 Accounts/targets/scenarios | 🟡 | 2026-12-12: T2.1–T2.4 code complete. 190 .NET tests (56 API integration, 116 engine, 18 Slowshop) + 34 web tests green; login → demo project → "Verify now" against a local Slowshop checked live. Pending: prod DoD (needs the M1 deploy), Bootstrap admin settings in App Service |
 | M3 Engine + agent + lifecycle | ☐ | |
 | M4 Live view + report | ☐ | |
 | M5 CI gate + polish + ops | ☐ | |
@@ -1041,7 +1045,9 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 - [ ] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README.
 - [x] GitHub vs Azure Repos → GitHub public (ADR-010).
 - [ ] Product name "Breakpoint" — conflicts with existing products? (working title)
-- [x] OS/architecture of my laptop → macOS **arm64** (Apple Silicon). The `mcr.microsoft.com/mssql/server` image is x64-only → runs under Rosetta emulation in Docker Desktop (enable "Use Rosetta for x86_64/amd64 emulation"). Verify `Testcontainers.MsSql` works in M2; fallback: integration tests run only in CI (hosted Ubuntu x64).
+- [ ] Data Protection keys in production: on App Service they default to `%HOME%/ASP.NET/DataProtection-Keys` (persisted, shared storage) — verify after the first deploy that a restart keeps users signed in; otherwise add `PersistKeysToAzureBlobStorage` (§6.3) before the demo.
+- [x] `Testcontainers.MsSql` on arm64 → works under Rosetta (M1/M2 integration tests run locally).
+- [x] OS/architecture of my laptop → macOS **arm64** (Apple Silicon). The `mcr.microsoft.com/mssql/server` image is x64-only → runs under Rosetta emulation in Docker Desktop (enable "Use Rosetta for x86_64/amd64 emulation").
 
 ---
 
