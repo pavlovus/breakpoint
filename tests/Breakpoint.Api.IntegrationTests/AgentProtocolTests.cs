@@ -76,6 +76,11 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
         var list = await h.Admin.GetStringAsync("/api/admin/agents", Ct);
         var stored = await h.WithDbAsync(db => db.Agents.SingleAsync(a => a.Id == agent.Id, Ct));
 
+        var credentials = await (await h.Admin.PostAsJsonAsync("/api/admin/agents", new { name = "vm" }, Ct))
+            .Content.ReadFromJsonAsync<RunHarness.CredentialsDto>(RunHarness.Json, Ct);
+        Assert.Equal(
+            $"Agent__ControlPlaneUrl=https://localhost/\nAgent__Id={credentials!.Agent.Id}\nAgent__Secret={credentials.Secret}\n",
+            credentials.EnvFile);
         Assert.StartsWith("bpa_", agent.Secret, StringComparison.Ordinal);
         Assert.True(agent.Secret.Length >= 40);
         Assert.DoesNotContain(agent.Secret, list, StringComparison.Ordinal);

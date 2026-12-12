@@ -703,7 +703,7 @@ The VM is the **load generator**. Linux work here is real: a long-running networ
    ```
    /opt/breakpoint-agent/releases/<buildId>/
    /opt/breakpoint-agent/current -> releases/<buildId>     # atomic symlink switch
-   /etc/breakpoint-agent/agent.env                         # root:bpagent 0640 — ControlPlane__Url, Agent__Id, Agent__Secret
+   /etc/breakpoint-agent/agent.env                         # root:bpagent 0640 — Agent__ControlPlaneUrl, Agent__Id, Agent__Secret
    ```
 5. systemd unit `breakpoint-agent.service`: `ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll`, `User=bpagent`, `EnvironmentFile=...`, `Restart=always`, `RestartSec=5`, **`LimitNOFILE=65535`**, hardening `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `CapabilityBoundingSet=` (empty), `Type=notify` with `UseSystemd()`.
 6. **Network tuning** (`/etc/sysctl.d/99-breakpoint.conf`): `net.ipv4.ip_local_port_range = 10240 65535`, `net.ipv4.tcp_tw_reuse = 1`, `net.core.somaxconn = 4096`. Each change explained in `docs/runbooks/vm-setup.md` (why ephemeral ports and TIME_WAIT matter for a load generator).

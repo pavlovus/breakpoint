@@ -109,7 +109,8 @@ public sealed class AdminAgentsController(
     private AgentCredentialsResponse Credentials(Agent agent, string secret) => new(
         ToResponse(agent, null),
         secret,
-        $"Agent__Id={agent.Id}\nAgent__Secret={secret}\n",
+        // This host as the agent sees it (forwarded headers make it https behind App Service).
+        $"Agent__ControlPlaneUrl={Request.Scheme}://{Request.Host}/\nAgent__Id={agent.Id}\nAgent__Secret={secret}\n",
         $"{AgentAuth.Scheme} {agent.Id}.{secret}");
 
     private AgentResponse ToResponse(Agent agent, Guid? currentRunId)
