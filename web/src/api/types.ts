@@ -72,3 +72,123 @@ export interface Scenario {
   peakVirtualUsers: number
   definition: ScenarioDefinition
 }
+
+export type RunStatus = 'Queued' | 'Assigned' | 'Running' | 'Completed' | 'Failed' | 'Cancelled' | 'TimedOut'
+
+export type RunVerdict = 'Passed' | 'Failed' | 'Inconclusive'
+
+export interface Run {
+  id: string
+  projectId: string
+  scenarioId: string | null
+  scenarioName: string
+  targetOrigin: string
+  status: RunStatus
+  cancelRequested: boolean
+  trigger: 'Manual' | 'CI'
+  label: string | null
+  queuedAt: string
+  startedAt: string | null
+  endedAt: string | null
+  plannedDurationSeconds: number
+  peakVirtualUsers: number
+  failureReason: 'AgentDidNotStart' | 'AgentLost' | 'AgentError' | null
+  error: string | null
+  agentSaturated: boolean
+  verdict: RunVerdict | null
+}
+
+export interface RunPage {
+  items: Run[]
+  page: number
+  pageSize: number
+  total: number
+}
+
+/** One second of a run (whole scenario); latencies in ms. Same shape over REST and live. */
+export interface RunPoint {
+  second: number
+  activeVirtualUsers: number
+  requests: number
+  errors: number
+  errorRatePercent: number
+  p50Ms: number
+  p95Ms: number
+  p99Ms: number
+  maxMs: number
+}
+
+/** One step during one second, live only. */
+export interface StepPoint {
+  stepIndex: number
+  requests: number
+  p95Ms: number
+}
+
+export interface ReportStats {
+  requests: number
+  successes: number
+  httpErrors: number
+  timeouts: number
+  connectionErrors: number
+  bodyTooLarge: number
+  errors: number
+  errorRatePercent: number
+  seconds: number
+  averageRequestsPerSecond: number
+  maxRequestsPerSecond: number
+  peakVirtualUsers: number
+  p50Ms: number
+  p90Ms: number
+  p95Ms: number
+  p99Ms: number
+  maxMs: number
+  statusCodes: Record<string, number>
+}
+
+export interface ReportWindow {
+  startSecond: number
+  seconds: number
+  averageVirtualUsers: number
+  requestsPerSecond: number
+  errorRatePercent: number
+  p95Ms: number
+  p99Ms: number
+  topError: string | null
+  meetsThresholds: boolean | null
+}
+
+export interface RunReport {
+  runId: string
+  status: RunStatus
+  verdict: RunVerdict | null
+  agentSaturated: boolean
+  computedAt: string
+  summary: {
+    sentence: string
+    hasThresholds: boolean
+    overall: ReportStats
+    steps: { stepIndex: number; name: string; method: string; path: string; stats: ReportStats }[]
+    errors: {
+      stepIndex: number
+      stepName: string
+      kind: 'HttpError' | 'Timeout' | 'ConnectionError'
+      statusCode: number | null
+      count: number
+      firstSecond: number
+      description: string
+    }[]
+    checks: { metric: 'P95LatencyMs' | 'P99LatencyMs' | 'ErrorRatePercent'; limit: number; measured: number; passed: boolean }[]
+    windows: ReportWindow[]
+    capacityPoint: ReportWindow | null
+    firstBreach: ReportWindow | null
+    saturation: {
+      plateauRequestsPerSecond: number
+      fromVirtualUsers: number
+      toVirtualUsers: number
+      fromSecond: number
+      atRateCap: boolean
+      rateCap: number
+    } | null
+  }
+}

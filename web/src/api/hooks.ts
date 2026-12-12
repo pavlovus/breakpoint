@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, deleteJson, postJson, putJson } from './client'
-import type { Project, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
+import { mergePoints } from '../runs/live'
+import { isActive } from '../runs/status'
+import type { Project, Run, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
+
+/** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
+export const ACTIVE_RUN_POLL_MS = 5000
 
 // One place for query keys, so mutations invalidate exactly what they change.
 export const keys = {
@@ -10,6 +15,14 @@ export const keys = {
   target: (id: string) => ['targets', id] as const,
   scenarios: (projectId: string) => ['projects', projectId, 'scenarios'] as const,
   scenario: (id: string) => ['scenarios', id] as const,
+  /** Prefix of every runs page of a project. */
+  projectRuns: (projectId: string) => ['projects', projectId, 'runs'] as const,
+  runsPage: (projectId: string, page: number) => ['projects', projectId, 'runs', page] as const,
+  // Run keys share the ['runs', id] prefix: invalidate them with `exact: true` to touch only one.
+  run: (id: string) => ['runs', id] as const,
+  runScenario: (id: string) => ['runs', id, 'scenario'] as const,
+  runSeries: (id: string) => ['runs', id, 'series'] as const,
+  runReport: (id: string) => ['runs', id, 'report'] as const,
 }
 
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: () => apiFetch<Project[]>('/api/projects') })
@@ -98,5 +111,74 @@ export function useDeleteScenario(scenario: Scenario | undefined) {
   return useMutation({
     mutationFn: () => deleteJson(`/api/scenarios/${scenario?.id}`),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.scenarios(scenario?.projectId ?? '') }),
+  })
+}
+
+export const useRuns = (projectId: string, page: number) =>
+  useQuery({
+    queryKey: keys.runsPage(projectId, page),
+    queryFn: () => apiFetch<RunPage>(`/api/projects/${projectId}/runs?page=${page}&pageSize=20`),
+    refetchInterval: (query) => (query.state.data?.items.some((r) => isActive(r.status)) ? ACTIVE_RUN_POLL_MS : false),
+  })
+
+export const useRun = (id: string) =>
+  useQuery({
+    queryKey: keys.run(id),
+    queryFn: () => apiFetch<Run>(`/api/runs/${id}`),
+    refetchInterval: (query) => (query.state.data && isActive(query.state.data.status) ? ACTIVE_RUN_POLL_MS : false),
+  })
+
+/** The scenario the run executed. Immutable (ADR-006), so it is read once. */
+export const useRunScenario = (id: string) =>
+  useQuery({
+    queryKey: keys.runScenario(id),
+    queryFn: () => apiFetch<ScenarioDefinition>(`/api/runs/${id}/scenario`),
+    staleTime: Infinity,
+  })
+
+/**
+ * Per-second points of the whole run. The fetched history is merged into what is cached, read after the answer
+ * arrived, so points pushed live while the request was on its way are kept (join first, then fetch; ADR-036).
+ * `poll` re-reads the history while live updates are not connected.
+ */
+export function useRunSeries(id: string, { poll }: { poll: boolean }) {
+  const client = useQueryClient()
+  return useQuery({
+    queryKey: keys.runSeries(id),
+    queryFn: async () => {
+      const history = await apiFetch<RunPoint[]>(`/api/runs/${id}/series`)
+      return mergePoints(client.getQueryData<RunPoint[]>(keys.runSeries(id)) ?? [], history)
+    },
+    refetchInterval: poll ? ACTIVE_RUN_POLL_MS : false,
+  })
+}
+
+/** Only for an ended run: the API answers 409 before that. */
+export const useRunReport = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.runReport(id),
+    queryFn: () => apiFetch<RunReport>(`/api/runs/${id}/report`),
+    enabled,
+  })
+
+export function useStartRun(scenarioId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (label: string | null) => postJson<Run>(`/api/scenarios/${scenarioId}/runs`, { label }),
+    onSuccess: (run) => {
+      client.setQueryData(keys.run(run.id), run)
+      return client.invalidateQueries({ queryKey: keys.projectRuns(run.projectId) })
+    },
+  })
+}
+
+export function useCancelRun(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => postJson<Run>(`/api/runs/${id}/cancel`),
+    onSuccess: (run) => {
+      client.setQueryData(keys.run(id), run)
+      return client.invalidateQueries({ queryKey: keys.projectRuns(run.projectId) })
+    },
   })
 }
