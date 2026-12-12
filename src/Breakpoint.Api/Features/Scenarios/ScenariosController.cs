@@ -128,7 +128,22 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
-        var deleted = await db.Scenarios.Where(s => s.Id == id).ExecuteDeleteAsync(cancellationToken);
+        // Ownership first (through the filter); the runs are then detached, not deleted: they keep their
+        // name, origin and snapshot (Run.ScenarioId is NO ACTION, §7.1).
+        if (!await db.Scenarios.AnyAsync(s => s.Id == id, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        var deleted = await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.Runs.Where(r => r.ScenarioId == id).ExecuteUpdateAsync(r => r.SetProperty(x => x.ScenarioId, (Guid?)null), cancellationToken);
+            var count = await db.Scenarios.Where(s => s.Id == id).ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return count;
+        });
         return deleted == 0 ? NotFound() : NoContent();
     }
 
