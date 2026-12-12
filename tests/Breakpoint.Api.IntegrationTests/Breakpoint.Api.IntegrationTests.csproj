@@ -5,5 +5,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Breakpoint.Api\Breakpoint.Api.csproj" />
+    <!-- Aliased: both hosts have a top-level Program class. Used by the end-to-end run test only. -->
+    <ProjectReference Include="..\..\src\Breakpoint.Agent\Breakpoint.Agent.csproj" Aliases="agent" />
   </ItemGroup>
 </Project>

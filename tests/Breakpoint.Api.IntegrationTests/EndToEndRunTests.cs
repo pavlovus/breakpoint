@@ -1,0 +1,94 @@
+extern alias agent;
+
+using System.Net.Http.Json;
+using Breakpoint.Api.IntegrationTests.Infrastructure;
+using Breakpoint.Contracts;
+using Breakpoint.Engine.Execution;
+using Breakpoint.Engine.Safety;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using AgentOptions = agent::Breakpoint.Agent.AgentOptions;
+using AgentStatus = agent::Breakpoint.Agent.AgentStatus;
+using ControlPlaneClient = agent::Breakpoint.Agent.ControlPlaneClient;
+using RunExecutor = agent::Breakpoint.Agent.RunExecutor;
+using OptionsFactory = Microsoft.Extensions.Options.Options;
+
+namespace Breakpoint.Api.IntegrationTests;
+
+/// <summary>
+/// The real agent (claim, engine, metrics, finish) against the real control plane in memory and a local
+/// target: proves both sides of the protocol agree, which the one-sided tests cannot.
+/// </summary>
+[Collection(RunHarness.Collection)]
+public sealed class EndToEndRunTests(SqlServerFixture sql)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_run_started_in_the_ui_is_executed_by_the_agent_and_charted()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        h.ServeSite(context => context.Request.Path.StartsWithSegments("/api/search")
+            ? Task.FromResult(context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable)
+            : context.Response.WriteAsync("ok", Ct));
+        var scenario = await h.CreateScenarioAsync(virtualUsers: 2, rampSeconds: 1, holdSeconds: 2);
+        var registered = await h.RegisterAgentAsync();
+        var (executor, client) = CreateAgent(h, registered);
+        var run = await h.StartRunAsync(scenario);
+
+        var job = await client.NextJobAsync(Ct);
+        await executor.ExecuteAsync(job!, Ct);
+        var ended = await h.GetRunAsync(run.Id);
+        var whole = await h.User.GetFromJsonAsync<List<RunHarness.PointDto>>($"/api/runs/{run.Id}/series", RunHarness.Json, Ct);
+        var search = await h.User.GetFromJsonAsync<List<RunHarness.PointDto>>($"/api/runs/{run.Id}/series?stepIndex=1", RunHarness.Json, Ct);
+
+        Assert.Equal(run.Id, job!.RunId);
+        Assert.Equal("Completed", ended.Status);
+        Assert.InRange(whole!.Count, 3, 4);
+        Assert.True(whole.Sum(p => p.Requests) > 20);
+        Assert.Equal(search!.Sum(p => p.Requests), search!.Sum(p => p.Errors)); // every /api/search answered 503
+        Assert.Contains(h.Site.RequestedPaths, p => p == "/api/products");
+    }
+
+    [Fact]
+    public async Task A_cancel_in_the_ui_stops_the_agent_within_seconds()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        h.ServeSite(context => context.Response.WriteAsync("ok", Ct));
+        var registered = await h.RegisterAgentAsync();
+        var (executor, client) = CreateAgent(h, registered);
+        var run = await h.StartRunAsync(); // 30 s planned
+
+        var job = await client.NextJobAsync(Ct);
+        var execution = executor.ExecuteAsync(job!, Ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        (await h.User.PostAsync($"/api/runs/{run.Id}/cancel", null, Ct)).EnsureSuccessStatusCode();
+        await execution.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal("Cancelled", (await h.GetRunAsync(run.Id)).Status);
+    }
+
+    private static (RunExecutor Executor, ControlPlaneClient Client) CreateAgent(RunHarness h, RunHarness.AgentClient registered)
+    {
+        var options = new AgentOptions
+        {
+            ControlPlaneUrl = new Uri("https://localhost/"),
+            Id = registered.Id,
+            Secret = registered.Secret,
+            AllowLoopbackTargets = true,
+            StateFilePath = Path.Combine(Path.GetTempPath(), $"bp-e2e-state-{Guid.NewGuid():N}"),
+        };
+        var http = h.Factory.CreateDefaultClient(options.ControlPlaneUrl);
+        ControlPlaneClient.Configure(http, options);
+        var client = new ControlPlaneClient(http);
+        var executor = new RunExecutor(
+            client,
+            new LoadRunner(AddressGuard.PublicOrLoopback),
+            new AgentStatus(options),
+            OptionsFactory.Create(options),
+            OptionsFactory.Create(SafetyLimits.Default),
+            TimeProvider.System,
+            NullLogger<RunExecutor>.Instance);
+        return (executor, client);
+    }
+}
