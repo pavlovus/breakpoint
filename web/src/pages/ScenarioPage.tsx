@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useFieldArray, useForm, useWatch, type Control, type FieldErrors, type Path, type UseFormRegister } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
-import { useDeleteScenario, useScenario, useTargets, useUpdateScenario } from '../api/hooks'
+import { useDeleteScenario, useScenario, useStartRun, useTargets, useUpdateScenario } from '../api/hooks'
 import { errorMessage } from '../components/format'
 import { Alert, Button, Card, Field, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
 import { METHODS, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
@@ -28,6 +28,7 @@ function ScenarioEditor({ id }: { id: string }) {
   const targets = useTargets(data.projectId)
   const update = useUpdateScenario(id)
   const remove = useDeleteScenario(data)
+  const start = useStartRun(id)
   const navigate = useNavigate()
   const [conflict, setConflict] = useState(false)
 
@@ -81,11 +82,19 @@ function ScenarioEditor({ id }: { id: string }) {
           <p className="text-xs text-slate-500">Version {data.version}</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" disabled title="Runs arrive with the load agent (next milestone)">Start run</Button>
+          <Button
+            variant="secondary"
+            disabled={start.isPending || formState.isDirty || target?.status !== 'Verified'}
+            title={formState.isDirty ? 'Save your changes first: a run uses the saved scenario.' : target?.status !== 'Verified' ? 'Verify the target first.' : undefined}
+            onClick={() => start.mutate(null, { onSuccess: (run) => navigate(`/runs/${run.id}`) })}
+          >
+            {start.isPending ? 'Starting…' : 'Start run'}
+          </Button>
           <Button type="submit" disabled={update.isPending || !formState.isDirty}>{update.isPending ? 'Saving…' : 'Save'}</Button>
         </div>
       </div>
 
+      {start.isError ? <Alert>{errorMessage(start.error)}</Alert> : null}
       {conflict ? (
         <Alert>
           This scenario was changed elsewhere.{' '}
