@@ -22,10 +22,10 @@ If SSH times out, your public IP has probably changed: update the NSG rule `Allo
 ```bash
 ssh azureuser@57.174.224.32
 git clone https://github.com/pavlovus/breakpoint.git ~/breakpoint   # or: git -C ~/breakpoint pull
-sudo ADMIN_SSH_CIDR=88.148.151.79/32 ~/breakpoint/deploy/vm/bootstrap.sh
+sudo --preserve-env=SSH_CLIENT ADMIN_SSH_CIDR=88.148.151.79/32 bash ~/breakpoint/deploy/vm/bootstrap.sh
 ```
 
-`bootstrap.sh` refuses an `ADMIN_SSH_CIDR` that does not contain the address of your current SSH session, so enabling ufw cannot lock you out. When the address changes, the old ufw rule stays: remove it with `sudo ufw status numbered` and `sudo ufw delete <n>`.
+`bootstrap.sh` refuses an `ADMIN_SSH_CIDR` that does not contain the address of your current SSH session, so enabling ufw cannot lock you out (`--preserve-env=SSH_CLIENT` is needed because sudo drops that variable; without it the script refuses to run). When the address changes, the old ufw rule stays: remove it with `sudo ufw status numbered` and `sudo ufw delete <n>`.
 
 What it does, and why:
 

@@ -2,7 +2,7 @@
 # Prepares an Ubuntu 24.04 VM to run the Breakpoint agent (§14.2). Idempotent: safe to run again after a
 # change to any file in this folder. Run as root from a checkout of the repository:
 #
-#   sudo ADMIN_SSH_CIDR=203.0.113.7/32 deploy/vm/bootstrap.sh
+#   sudo --preserve-env=SSH_CLIENT ADMIN_SSH_CIDR=203.0.113.7/32 bash deploy/vm/bootstrap.sh
 #
 # ADMIN_SSH_CIDR is the only address allowed to SSH in (ufw; the NSG has the same rule). Get it wrong and
 # you lock yourself out: it is checked against the current SSH session before ufw is enabled.
@@ -20,6 +20,10 @@ die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
 [[ "$ADMIN_SSH_CIDR" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || die "ADMIN_SSH_CIDR must look like 203.0.113.7/32"
 
 # Refuse a CIDR that does not contain the address this session comes from (cloud-init has no session).
+# sudo drops SSH_CLIENT unless told to keep it, which would silently skip this check.
+if [[ -n "${SUDO_USER:-}" && -z "${SSH_CLIENT:-}" ]]; then
+  die "run it as: sudo --preserve-env=SSH_CLIENT ADMIN_SSH_CIDR=<ip>/32 bash $0 (needed for the lock-out check)"
+fi
 if [[ -n "${SSH_CLIENT:-}" ]]; then
   client_ip="${SSH_CLIENT%% *}"
   python3 - "$client_ip" "$ADMIN_SSH_CIDR" <<'PY' || die "your SSH session ($client_ip) is not in ADMIN_SSH_CIDR=$ADMIN_SSH_CIDR: ufw would lock you out"
