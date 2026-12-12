@@ -1,11 +1,13 @@
 extern alias agent;
 
 using System.Net.Http.Json;
+using System.Text.Json;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Breakpoint.Contracts;
 using Breakpoint.Engine.Execution;
 using Breakpoint.Engine.Safety;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentOptions = agent::Breakpoint.Agent.AgentOptions;
 using AgentStatus = agent::Breakpoint.Agent.AgentStatus;
@@ -41,6 +43,10 @@ public sealed class EndToEndRunTests(SqlServerFixture sql)
         var ended = await h.GetRunAsync(run.Id);
         var whole = await h.User.GetFromJsonAsync<List<RunHarness.PointDto>>($"/api/runs/{run.Id}/series", RunHarness.Json, Ct);
         var search = await h.User.GetFromJsonAsync<List<RunHarness.PointDto>>($"/api/runs/{run.Id}/series?stepIndex=1", RunHarness.Json, Ct);
+        var storedAtFinish = await h.WithDbAsync(db => db.RunSummaries.IgnoreQueryFilters().AnyAsync(s => s.RunId == run.Id, Ct));
+        using var report = JsonDocument.Parse(await h.User.GetStringAsync($"/api/runs/{run.Id}/report", Ct));
+        var summary = report.RootElement.GetProperty("summary");
+        var error = Assert.Single(summary.GetProperty("errors").EnumerateArray());
 
         Assert.Equal(run.Id, job!.RunId);
         Assert.Equal("Completed", ended.Status);
@@ -48,6 +54,11 @@ public sealed class EndToEndRunTests(SqlServerFixture sql)
         Assert.True(whole.Sum(p => p.Requests) > 20);
         Assert.Equal(search!.Sum(p => p.Requests), search!.Sum(p => p.Errors)); // every /api/search answered 503
         Assert.Contains(h.Site.RequestedPaths, p => p == "/api/products");
+        Assert.True(storedAtFinish); // the agent's "finished" built the report, not the first read
+        Assert.NotNull(ended.Verdict);
+        Assert.Equal(whole.Sum(p => p.Requests), summary.GetProperty("overall").GetProperty("requests").GetInt64());
+        Assert.Equal(("Search", 503, (long)search!.Sum(p => p.Errors)),
+            (error.GetProperty("stepName").GetString(), error.GetProperty("statusCode").GetInt32(), error.GetProperty("count").GetInt64()));
     }
 
     [Fact]
