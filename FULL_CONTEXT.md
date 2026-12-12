@@ -319,7 +319,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 - `Azure.Identity`, `Azure.Storage.Blobs`, `Azure.Extensions.AspNetCore.DataProtection.Blobs` (+ `.Keys` for Key Vault key wrapping, SHOULD) — **verify package names for .NET 10**
 - `Azure.Monitor.OpenTelemetry.AspNetCore` (control plane, Slowshop); `Azure.Monitor.OpenTelemetry.Exporter` (agent, SHOULD)
 - `Microsoft.Extensions.Hosting` / `Microsoft.Extensions.Hosting.Systemd` (agent as systemd service: `UseSystemd()`)
-- Latency histogram: **`HdrHistogram` NuGet** if it is maintained and supports .NET 10; otherwise an own log-linear histogram in `Breakpoint.Engine` (~150 lines + tests). Decide in M3 (ADR-022 note).
+- Latency histogram: **own log-linear histogram** in `Breakpoint.Engine` (`LatencyHistogram`, ADR-033) — the `HdrHistogram` NuGet package has not been updated since 2017.
 - `DnsClient` (SHOULD, only for TXT verification F-17)
 - `Scalar.AspNetCore` (dev-only API UI)
 
@@ -996,6 +996,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-030 | 2026-12-11 | Test & tooling stack: xunit.v3 on Microsoft.Testing.Platform, plain xUnit asserts, Central Package Management, oxlint for the SPA | xUnit v2 + VSTest; FluentAssertions; ESLint | xunit.v3 is current and .NET 10's `dotnet test` requires MTP for it; FluentAssertions 8 needs a commercial license; CPM keeps EF/ASP.NET versions identical across Api and Slowshop; oxlint is what the current Vite template ships |
 | ADR-031 | 2026-12-11 | App Service health probe and availability test use `/health/live` (no DB); `/health/ready` (SQL) only for the pipeline smoke test | probe `/health/ready` (§16.2 v1.2) | the probe runs every minute: a SQL check would keep the free serverless DBs from auto-pausing and burn the free vCore-seconds (§7.2); a paused DB is not a reason to recycle the instance |
 | ADR-032 | 2026-12-12 | No containers for our own deployables in Phase A: the web apps ship as code (zip) to App Service's built-in .NET runtime; the agent ships as a tarball run by systemd on the VM. Docker is used only for third-party images (SQL Server in `compose.yaml` and Testcontainers) | container images on App Service (Web App for Containers) + a registry; containerised agent | Azure patches OS and runtime for code-based apps, while images would need a registry (ACR ≈ $5/month), a build/scan step and our own base-image patching; the agent must expose Linux-level control (systemd, `LimitNOFILE`, sysctl) that is part of the project's purpose (§1.2, §14); build parity already comes from `global.json`, central package versions and tests on real SQL Server. Revisit with E16 (containerised agent); `dotnet publish /t:PublishContainer` would build images without a Dockerfile |
+| ADR-033 | 2026-12-12 | Own log-linear latency histogram (`Breakpoint.Engine.Metrics.LatencyHistogram`): µs values, exact below 2 048 µs, above that 1 024 linear sub-buckets per power of two (relative error ≤ 1/1024 ≈ 0.1 % = 3 significant digits), range 0–60 s (larger values clamp to 60 s), exact max kept; sparse varint encoding for the agent protocol and `varbinary` storage | `HdrHistogram` NuGet | the NuGet package has not been updated since 2017 (no .NET 10 testing, unmaintained dependency in the measurement core); the needed subset (record, merge, percentile, encode) is ~200 lines that can be fully unit-tested with known input (§0.2 rule 11) |
 | ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
@@ -1040,7 +1041,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 ## 24. Open questions & assumptions (verify, then move answers into the relevant section)
 
 - [ ] Is 1 GB RAM (`B2ats_v2`) enough for the agent at cap load? Measure in M3; resize if not (ADR-028).
-- [ ] `HdrHistogram` NuGet: maintained? works on .NET 10? Otherwise own histogram (ADR-022).
+- [x] `HdrHistogram` NuGet: maintained? → **No** (last NuGet release 2017) → own histogram (ADR-033).
 - [ ] .NET 10 runtime installation on Ubuntu 24.04 (Ubuntu feed vs Microsoft feed).
 - [ ] App Service B1: WebSockets + Always On available (expected yes) — verify SignalR works through it.
 - [ ] Azure DevOps Environment VM resource with a personal MSA-based org — registration script works on Ubuntu 24.04?
