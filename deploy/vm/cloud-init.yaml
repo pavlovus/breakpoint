@@ -1,0 +1,12 @@
+#cloud-config
+# For a rebuilt agent VM (§14.2): the same steps as on vm-bp-agent-01, from the public repository.
+#   az vm create ... --custom-data deploy/vm/cloud-init.yaml
+# Replace __ADMIN_SSH_CIDR__ (your public IP/32, as in the NSG rule) and __GIT_REF__ (a commit or tag) first.
+# Then register the agent, fill /etc/breakpoint-agent/agent.env and deploy a release: docs/runbooks/vm-setup.md.
+package_update: true
+packages:
+  - git
+runcmd:
+  - [git, clone, --quiet, https://github.com/pavlovus/breakpoint.git, /opt/breakpoint-src]
+  - [git, -C, /opt/breakpoint-src, checkout, --quiet, __GIT_REF__]
+  - [env, ADMIN_SSH_CIDR=__ADMIN_SSH_CIDR__, bash, /opt/breakpoint-src/deploy/vm/bootstrap.sh]
