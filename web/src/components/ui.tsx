@@ -1,6 +1,6 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { errorMessage } from './format'
-import type { TargetStatus } from '../api/types'
+import type { RunStatus, RunVerdict, TargetStatus } from '../api/types'
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
 
@@ -83,4 +83,44 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`rounded-lg border border-slate-200 bg-white p-5 shadow-xs ${className}`}>{children}</section>
+}
+
+const runStatusStyles: Record<RunStatus, string> = {
+  Queued: 'bg-slate-100 text-slate-700',
+  Assigned: 'bg-sky-100 text-sky-800',
+  Running: 'bg-sky-100 text-sky-800',
+  Completed: 'bg-slate-100 text-slate-800',
+  Failed: 'bg-red-100 text-red-800',
+  Cancelled: 'bg-amber-100 text-amber-800',
+  TimedOut: 'bg-red-100 text-red-800',
+}
+
+const runStatusLabels: Record<RunStatus, string> = {
+  Queued: 'Queued',
+  Assigned: 'Starting',
+  Running: 'Running',
+  Completed: 'Completed',
+  Failed: 'Failed',
+  Cancelled: 'Cancelled',
+  TimedOut: 'Timed out',
+}
+
+export function RunStatusBadge({ status }: { status: RunStatus }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${runStatusStyles[status]}`}>
+      {status === 'Running' ? <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-600" /> : null}
+      {runStatusLabels[status]}
+    </span>
+  )
+}
+
+const verdictStyles: Record<RunVerdict, string> = {
+  Passed: 'bg-emerald-100 text-emerald-800',
+  Failed: 'bg-red-100 text-red-800',
+  Inconclusive: 'bg-amber-100 text-amber-800',
+}
+
+export function VerdictBadge({ verdict }: { verdict: RunVerdict | null }) {
+  if (verdict === null) return null
+  return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${verdictStyles[verdict]}`}>{verdict}</span>
 }

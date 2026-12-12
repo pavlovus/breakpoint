@@ -19,6 +19,7 @@ export const routes: RouteObject[] = [
           { path: '/targets/:id', element: <TargetPage /> },
           // Lazy: the editor pulls in the chart library, which the other pages don't need.
           { path: '/scenarios/:id', lazy: async () => ({ Component: (await import('./pages/ScenarioPage')).ScenarioPage }) },
+          { path: '/runs/:id', lazy: async () => ({ Component: (await import('./pages/RunPage')).RunPage }) },
         ],
       },
     ],
