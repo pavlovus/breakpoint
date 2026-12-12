@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
@@ -199,6 +200,35 @@ public sealed class RunsTests(SqlServerFixture sql)
 
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.Equal(0, await h.WithDbAsync(db => db.RunSeconds.IgnoreQueryFilters().CountAsync(s => s.RunId == run.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task A_run_keeps_showing_the_scenario_it_ran_after_edits_and_only_to_its_owner()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var run = await h.StartRunAsync();
+        var scenario = await h.User.GetFromJsonAsync<JsonElement>($"/api/scenarios/{h.ScenarioId}", Ct);
+        var edited = new
+        {
+            name = "Edited",
+            targetId = h.TargetId,
+            version = scenario.GetProperty("version").GetInt32(),
+            definition = new
+            {
+                steps = new object[] { new { name = "Only", method = "GET", path = "/" } },
+                stages = new object[] { new { durationSeconds = 10, targetVirtualUsers = 1 } },
+            },
+        };
+        (await h.User.PutAsJsonAsync($"/api/scenarios/{h.ScenarioId}", edited, Ct)).EnsureSuccessStatusCode();
+        var (other, _) = await h.Factory.LoginAsNewUserAsync();
+
+        var snapshot = await h.User.GetFromJsonAsync<JsonElement>($"/api/runs/{run.Id}/scenario", Ct);
+        var foreign = await other.GetAsync($"/api/runs/{run.Id}/scenario", Ct);
+
+        Assert.Equal(["List", "Search"], snapshot.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
+        Assert.Equal(500, snapshot.GetProperty("thresholds").GetProperty("p95LatencyMs").GetDouble());
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        other.Dispose();
     }
 
     [Fact]

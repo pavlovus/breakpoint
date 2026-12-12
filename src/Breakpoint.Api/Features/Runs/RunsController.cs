@@ -1,8 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Features.Scenarios;
 using Breakpoint.Api.Infrastructure;
+using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Analysis;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -75,6 +78,19 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
     {
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
         return run is null ? NotFound() : ToResponse(run);
+    }
+
+    /// <summary>
+    /// The scenario the run executed: its immutable snapshot (ADR-006), so the run page shows the thresholds and
+    /// step names that applied to this run even after the scenario was edited or deleted.
+    /// </summary>
+    [HttpGet("api/runs/{id:guid}/scenario")]
+    [ProducesResponseType<ScenarioDefinition>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ScenarioDefinition>> Scenario(Guid id, CancellationToken cancellationToken)
+    {
+        var snapshot = await db.Runs.AsNoTracking().Where(r => r.Id == id).Select(r => r.ScenarioSnapshot).SingleOrDefaultAsync(cancellationToken);
+        return snapshot is null ? NotFound() : JsonSerializer.Deserialize<ScenarioDefinition>(snapshot, ScenariosController.DefinitionJson)!;
     }
 
     /// <summary>Per-second points for the charts (FR-07 AC3: late joiners load history here). <c>stepIndex=-1</c> = all steps.</summary>
