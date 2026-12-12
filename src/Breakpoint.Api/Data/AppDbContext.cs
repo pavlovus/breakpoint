@@ -24,6 +24,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<RunSecond> RunSeconds => Set<RunSecond>();
 
+    public DbSet<RunSummary> RunSummaries => Set<RunSummary>();
+
     public DbSet<Agent> Agents => Set<Agent>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
@@ -48,6 +50,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         builder.Entity<Scenario>().HasQueryFilter(OwnerFilter, s => s.Project.OwnerId == CurrentUserId);
         builder.Entity<Run>().HasQueryFilter(OwnerFilter, r => r.Project.OwnerId == CurrentUserId);
         builder.Entity<RunSecond>().HasQueryFilter(OwnerFilter, s => s.Run.Project.OwnerId == CurrentUserId);
+        builder.Entity<RunSummary>().HasQueryFilter(OwnerFilter, s => s.Run.Project.OwnerId == CurrentUserId);
         // Agents and audit entries have no owner: only admin and agent endpoints touch them.
     }
 }

@@ -62,6 +62,12 @@ public sealed class Run
     /// <summary>The agent's CPU was saturated: its numbers are unreliable (§9.4).</summary>
     public bool AgentSaturated { get; set; }
 
+    /// <summary>
+    /// Set with the terminal status (FR-08 AC2): Passed/Failed only for a completed run, from its report;
+    /// Inconclusive for every other end. Null while the run is active.
+    /// </summary>
+    public RunVerdict? Verdict { get; set; }
+
     public byte[] RowVersion { get; init; } = [];
 }
 
@@ -80,6 +86,14 @@ public enum RunTrigger
 {
     Manual,
     CI,
+}
+
+/// <summary>Mirrors <c>Breakpoint.Engine.Analysis.RunVerdict</c>, which decides it.</summary>
+public enum RunVerdict
+{
+    Passed,
+    Failed,
+    Inconclusive,
 }
 
 public enum RunFailureReason

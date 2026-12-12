@@ -307,6 +307,10 @@ namespace Breakpoint.Api.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("Verdict")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AgentId");
@@ -386,6 +390,29 @@ namespace Breakpoint.Api.Data.Migrations
                     b.ToTable("RunSeconds", t =>
                         {
                             t.HasCheckConstraint("CK_RunSeconds_StatusCodes_IsJson", "ISJSON([StatusCodes]) = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Breakpoint.Api.Data.Entities.RunSummary", b =>
+                {
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ComputedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FormatVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("RunId");
+
+                    b.ToTable("RunSummaries", t =>
+                        {
+                            t.HasCheckConstraint("CK_RunSummaries_Summary_IsJson", "ISJSON([Summary]) = 1");
                         });
                 });
 
@@ -667,6 +694,17 @@ namespace Breakpoint.Api.Data.Migrations
                     b.HasOne("Breakpoint.Api.Data.Entities.Run", "Run")
                         .WithMany()
                         .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Run");
+                });
+
+            modelBuilder.Entity("Breakpoint.Api.Data.Entities.RunSummary", b =>
+                {
+                    b.HasOne("Breakpoint.Api.Data.Entities.Run", "Run")
+                        .WithOne()
+                        .HasForeignKey("Breakpoint.Api.Data.Entities.RunSummary", "RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 

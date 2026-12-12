@@ -52,6 +52,8 @@ public static class RunStateMachine
                 break;
             default:
                 run.EndedAt = now;
+                // Only a run that completed as planned can pass or fail; its caller sets that verdict from the report.
+                run.Verdict = to == RunStatus.Completed ? null : RunVerdict.Inconclusive;
                 run.FailureReason = to == RunStatus.Failed ? reason : null;
                 run.Error = error is { Length: > MaxErrorLength } ? error[..MaxErrorLength] : error;
                 break;

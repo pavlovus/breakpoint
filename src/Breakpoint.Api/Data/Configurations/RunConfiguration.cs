@@ -13,6 +13,7 @@ internal sealed class RunConfiguration : IEntityTypeConfiguration<Run>
         builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(20);
         builder.Property(r => r.Trigger).HasConversion<string>().HasMaxLength(20);
         builder.Property(r => r.FailureReason).HasConversion<string>().HasMaxLength(30);
+        builder.Property(r => r.Verdict).HasConversion<string>().HasMaxLength(20);
         builder.Property(r => r.Label).HasMaxLength(100);
         builder.Property(r => r.Error).HasMaxLength(1000);
         builder.Property(r => r.RowVersion).IsRowVersion();
@@ -38,6 +39,16 @@ internal sealed class RunSecondConfiguration : IEntityTypeConfiguration<RunSecon
         builder.HasKey(s => new { s.RunId, s.StepIndex, s.Second });
         builder.HasOne(s => s.Run).WithMany().HasForeignKey(s => s.RunId).OnDelete(DeleteBehavior.Cascade);
         builder.ToTable(t => t.HasCheckConstraint("CK_RunSeconds_StatusCodes_IsJson", "ISJSON([StatusCodes]) = 1"));
+    }
+}
+
+internal sealed class RunSummaryConfiguration : IEntityTypeConfiguration<RunSummary>
+{
+    public void Configure(EntityTypeBuilder<RunSummary> builder)
+    {
+        builder.HasKey(s => s.RunId);
+        builder.HasOne(s => s.Run).WithOne().HasForeignKey<RunSummary>(s => s.RunId).OnDelete(DeleteBehavior.Cascade);
+        builder.ToTable(t => t.HasCheckConstraint("CK_RunSummaries_Summary_IsJson", "ISJSON([Summary]) = 1"));
     }
 }
 
