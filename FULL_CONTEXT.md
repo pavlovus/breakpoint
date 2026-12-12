@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.6 — 2026-12-12. M1, M2 and M3 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, a scenario is saved, and the agent on `vm-bp-agent-01` runs it end to end (§19.3). Next: M4. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.7 — 2026-12-13. M1, M2 and M3 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, a scenario is saved, and the agent on `vm-bp-agent-01` runs it end to end (§19.3). M4 is built and tested locally; its DoD still needs a deploy and a ramp run in production. Next: M4 in production, then M5. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -443,6 +443,7 @@ GET    /api/projects/{id}/runs?page=
 GET    /api/runs/{id}                             (status + verdict)
 GET    /api/runs/{id}/report                      (summary, threshold checks, capacity, per-step and error tables; 409 while the run is active)
 GET    /api/runs/{id}/series?stepIndex=-1         (per-second points for charts)
+GET    /api/runs/{id}/scenario                    (the scenario as it ran: the snapshot, not the current version)
 POST   /api/runs/{id}/cancel                      POST /api/runs/{id}/baseline
 GET    /api/runs/{id}/compare/{otherId}           (SHOULD)
 POST   /api/runs/{id}/share | DELETE /api/runs/{id}/share   (SHOULD)
@@ -515,7 +516,7 @@ POST /api/agent/runs/{id}/finished { reason: Completed|Cancelled|Failed, error? 
 
 ## 11. Thresholds & capacity analysis (`CapacityAnalyzer`)
 
-- **Windows:** 10-second windows over the run (merged histograms per window), aligned to second 0. A trailing window shorter than 5 s is dropped (too few seconds to judge); a window with neither virtual users nor requests is skipped.
+- **Windows:** 10-second windows over the run (merged histograms per window), aligned to second 0. A window with fewer than 5 s of data is dropped (too few seconds to judge): in practice the trailing one, or one cut short by a gap in the metrics; a window with neither virtual users nor requests is skipped.
 - **Window OK** if p95 (and p99 if set) ≤ threshold and error rate ≤ threshold (errors = HTTP errors + timeouts + connection errors). A window with virtual users but no completed request is not OK (everything hung). Without thresholds there is no OK/not-OK, so no capacity point (the report states the peak load instead).
 - **Capacity point** = the highest average-VU window that was OK **before** the first sequence of ≥ 2 consecutive not-OK windows. Report: VUs, rps and p95 at that point; plus the first breaching window ("at ~X VUs p95 reached Y ms").
 - **Saturation hint:** over the ramp, if VUs increased by ≥ 30 % across windows while rps increased by < 5 % → "throughput plateaued at ~Z rps — the target (or one of its dependencies) is saturated". Precisely: the earliest window *i* for which a later window *j* has ≥ 1.3 × the VUs of *i* while every window in (*i*, *j*] has at least the VUs of *i* and < 1.05 × the rps of *i*. A plateau at ≥ 95 % of the rate cap is reported as "reached the platform's rate cap" instead (the limit is ours, not the target's).
@@ -893,7 +894,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
 | M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
 | M3 Engine + agent + lifecycle | ✅ | 2026-12-12: T3.1–T3.4 done; 320 .NET + 34 web tests green (incl. real agent ↔ real control plane end to end; deploy/rollback tested in a container). Prod: deployed by the pipeline; VM bootstrapped (`deploy/vm/bootstrap.sh`), agent `vm-bp-agent-01` registered and deployed manually (`deploy.sh`); DoD met: the "Slowshop smoke" run executed on the VM with per-second rows, cancel → `Cancelled`, a killed agent → `Failed(AgentLost)` by the watchdog. Still open: agent memory at cap load (§24) |
-| M4 Live view + report | ☐ | |
+| M4 Live view + report | 🟡 | 2026-12-13: T4.1–T4.3 built; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Release build clean. Still open, the DoD in production: deploy (migration `AddRunSummaries`), check SignalR through App Service B1 (§24), and a ramp run against Slowshop `/api/products/search` that shows the capacity point with report numbers matching the charts |
 | M5 CI gate + polish + ops | ☐ | |
 | Phase B items | ☐ | |
 
