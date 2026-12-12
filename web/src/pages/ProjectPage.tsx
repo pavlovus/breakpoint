@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../api/client'
-import { useCreateScenario, useCreateTarget, useProject, useScenarios, useTargets } from '../api/hooks'
+import { useCreateScenario, useCreateTarget, useProject, useRuns, useScenarios, useTargets } from '../api/hooks'
 import { errorMessage, formatDateTime } from '../components/format'
-import { Alert, Button, Card, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
+import { Alert, Button, Card, inputClass, QueryState, RunStatusBadge, TargetStatusBadge, VerdictBadge } from '../components/ui'
+import { elapsedSeconds } from '../runs/status'
+import { formatDuration } from '../scenarios/loadProfile'
 import { defaultDefinition } from '../scenarios/form'
 
 const TABS = [
@@ -45,7 +47,7 @@ export function ProjectPage() {
           </nav>
           {tab === 'targets' ? <TargetsTab projectId={id} /> : null}
           {tab === 'scenarios' ? <ScenariosTab projectId={id} /> : null}
-          {tab === 'runs' ? <p className="text-sm text-slate-600">Runs arrive with the load agent (next milestone).</p> : null}
+          {tab === 'runs' ? <RunsTab projectId={id} /> : null}
           {tab === 'ci' ? <p className="text-sm text-slate-600">CI tokens for the pipeline performance gate are coming soon.</p> : null}
         </>
       ) : null}
@@ -149,6 +151,64 @@ function ScenariosTab({ projectId }: { projectId: string }) {
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+/** FR-05 AC6: status, verdict, duration, label, trigger; newest first. Refreshes itself while a run is active. */
+function RunsTab({ projectId }: { projectId: string }) {
+  const [page, setPage] = useState(1)
+  const runs = useRuns(projectId, page)
+  const data = runs.data
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1
+
+  return (
+    <div className="space-y-4">
+      <QueryState isPending={runs.isPending} error={runs.error} />
+      {data?.total === 0 ? <p className="text-sm text-slate-600">No runs yet. Open a scenario and start one.</p> : null}
+      {data && data.items.length > 0 ? (
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="w-full text-sm">
+            <caption className="sr-only">Runs of this project, newest first</caption>
+            <thead className="text-xs text-slate-500">
+              <tr className="border-b border-slate-200">
+                <th scope="col" className="px-5 py-2 text-left font-medium">Scenario</th>
+                <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
+                <th scope="col" className="px-3 py-2 text-left font-medium">Verdict</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Duration</th>
+                <th scope="col" className="px-3 py-2 text-left font-medium">Label</th>
+                <th scope="col" className="px-5 py-2 text-right font-medium">Queued</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((run) => {
+                // Ended runs only: a running one shows its live time on its own page.
+                const duration = run.endedAt === null ? null : elapsedSeconds(run, 0)
+                return (
+                  <tr key={run.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                    <th scope="row" className="px-5 py-2 text-left font-normal">
+                      <Link to={`/runs/${run.id}`} className="font-medium text-slate-900 underline-offset-2 hover:underline">{run.scenarioName}</Link>
+                      {run.trigger === 'CI' ? <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">CI</span> : null}
+                    </th>
+                    <td className="px-3 py-2"><RunStatusBadge status={run.status} /></td>
+                    <td className="px-3 py-2"><VerdictBadge verdict={run.verdict} /></td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-600">{duration === null ? '—' : formatDuration(duration)}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-slate-600">{run.label ?? ''}</td>
+                    <td className="px-5 py-2 text-right text-xs text-slate-500">{formatDateTime(run.queuedAt)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {pages > 1 ? (
+        <nav className="flex items-center justify-end gap-2 text-sm" aria-label="Pages">
+          <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Newer</Button>
+          <span className="text-slate-600">Page {page} of {pages}</span>
+          <Button variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Older</Button>
+        </nav>
+      ) : null}
     </div>
   )
 }
