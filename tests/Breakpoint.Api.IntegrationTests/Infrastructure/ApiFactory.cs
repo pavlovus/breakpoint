@@ -48,7 +48,11 @@ public sealed class ApiFactory(
     /// <c>X-XSRF-TOKEN</c> header of unsafe requests. https, because the auth cookie is Secure-only.
     /// </summary>
     public HttpClient CreateBrowserClient(bool sendAntiforgeryHeader = true) =>
-        CreateDefaultClient(new Uri("https://localhost"), new BrowserHandler(sendAntiforgeryHeader));
+        CreateDefaultClient(new Uri("https://localhost"), new BrowserHandler(sendAntiforgeryHeader, new CookieContainer()));
+
+    /// <summary>Like <see cref="CreateBrowserClient(bool)"/>, with the cookie jar in the caller's hands (e.g. for a WebSocket).</summary>
+    public HttpClient CreateBrowserClient(CookieContainer cookies) =>
+        CreateDefaultClient(new Uri("https://localhost"), new BrowserHandler(true, cookies));
 
     /// <summary>Creates a user directly through Identity (no API), with a unique email.</summary>
     public async Task<AppUser> CreateUserAsync(string role = Roles.User)
@@ -75,9 +79,9 @@ public sealed class ApiFactory(
     private static void Check(IdentityResult result) =>
         Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(e => e.Description)));
 
-    private sealed class BrowserHandler(bool sendAntiforgeryHeader) : DelegatingHandler
+    private sealed class BrowserHandler(bool sendAntiforgeryHeader, CookieContainer cookies) : DelegatingHandler
     {
-        private readonly CookieContainer _cookies = new();
+        private readonly CookieContainer _cookies = cookies;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
