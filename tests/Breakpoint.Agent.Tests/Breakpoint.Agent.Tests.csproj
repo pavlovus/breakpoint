@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- Kestrel for the in-process TestTargetServer and the fake control plane (shared framework, no NuGet). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Timing-sensitive (latency accuracy, rate caps): tests must not compete with each other for CPU. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Breakpoint.Engine\Breakpoint.Engine.csproj" />
+  </ItemGroup>
+</Project>

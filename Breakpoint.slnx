@@ -7,6 +7,7 @@
     <Project Path="src/Slowshop.Api/Slowshop.Api.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Breakpoint.Agent.Tests/Breakpoint.Agent.Tests.csproj" />
     <Project Path="tests/Breakpoint.Api.IntegrationTests/Breakpoint.Api.IntegrationTests.csproj" />
     <Project Path="tests/Breakpoint.Engine.Tests/Breakpoint.Engine.Tests.csproj" />
     <Project Path="tests/Slowshop.Api.IntegrationTests/Slowshop.Api.IntegrationTests.csproj" />

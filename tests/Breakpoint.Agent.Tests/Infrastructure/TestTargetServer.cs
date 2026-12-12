@@ -1,0 +1,92 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Breakpoint.Agent.Tests.Infrastructure;
+
+/// <summary>
+/// A real Kestrel server on 127.0.0.1 with controllable latency and answers (§18). Tests never send traffic
+/// beyond this machine. Routes:
+/// <c>/delay/{ms}</c> answers 200 after the delay, <c>/status/{code}</c>, <c>/redirect</c> → 302 to
+/// <c>/landing</c>, <c>/big/{bytes}</c> sends a body of that size, anything else 200 "ok".
+/// </summary>
+public sealed class TestTargetServer : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+
+    private TestTargetServer(WebApplication app) => _app = app;
+
+    /// <summary>Arrival timestamps (<see cref="Stopwatch.GetTimestamp"/>) of every request.</summary>
+    public ConcurrentQueue<(long Timestamp, string Path)> Requests { get; } = new();
+
+    public Uri Origin { get; private set; } = null!;
+
+    public int Count(string path) => Requests.Count(r => r.Path == path);
+
+    public static async Task<TestTargetServer> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(kestrel =>
+        {
+            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Limits.MaxConcurrentConnections = null;
+        });
+        var app = builder.Build();
+        var server = new TestTargetServer(app);
+        app.Run(context => server.HandleAsync(context));
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>().Addresses.Single();
+        server.Origin = new Uri(new Uri(address).GetLeftPart(UriPartial.Authority) + "/");
+        return server;
+    }
+
+    private async Task HandleAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value ?? "/";
+        Requests.Enqueue((Stopwatch.GetTimestamp(), path));
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        switch (segments)
+        {
+            case ["delay", var ms]:
+                await Task.Delay(int.Parse(ms, System.Globalization.CultureInfo.InvariantCulture), context.RequestAborted);
+                await context.Response.WriteAsync("ok", context.RequestAborted);
+                break;
+            case ["status", var code]:
+                context.Response.StatusCode = int.Parse(code, System.Globalization.CultureInfo.InvariantCulture);
+                break;
+            case ["redirect"]:
+                context.Response.Redirect("/landing");
+                break;
+            case ["big", var bytes]:
+                var remaining = int.Parse(bytes, System.Globalization.CultureInfo.InvariantCulture);
+                var chunk = new byte[64 * 1024];
+                while (remaining > 0 && !context.RequestAborted.IsCancellationRequested)
+                {
+                    var size = Math.Min(chunk.Length, remaining);
+                    await context.Response.Body.WriteAsync(chunk.AsMemory(0, size), context.RequestAborted);
+                    remaining -= size;
+                }
+
+                break;
+            default:
+                await context.Response.WriteAsync("ok", context.RequestAborted);
+                break;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+    }
+}
