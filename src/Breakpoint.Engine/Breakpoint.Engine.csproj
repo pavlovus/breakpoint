@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Pure load-engine library: no ASP.NET, no Azure, no I/O beyond HttpClient (filled in M3). -->
+  <!-- Pure load-engine library: no ASP.NET, no Azure, no I/O beyond HttpClient. -->
   <ItemGroup>
     <ProjectReference Include="..\Breakpoint.Contracts\Breakpoint.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Bucket math (IndexOf, equivalent values) is tested directly. -->
+    <InternalsVisibleTo Include="Breakpoint.Engine.Tests" />
   </ItemGroup>
 </Project>
