@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.4 — 2026-12-12. M1 code complete, first deployment pending; M2 code complete (Identity, projects, targets + verification + SSRF guard, scenarios, UI) (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.5 — 2026-12-12. M1 done: both apps deployed by the Azure DevOps pipeline and healthy in production; M2 code complete and the Slowshop target verified in production (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -616,10 +616,10 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 | SQL DB | `slowshop` | same settings as `breakpoint` |
 | SQL firewall | `AllowAzureServices` (0.0.0.0); **`AllowPavloLaptop` = 88.148.151.79** | update the laptop rule when my public IP changes (`az sql server firewall-rule update ... -n AllowPavloLaptop`) |
 | App Service plan | `asp-coursesmith-prod` | Linux B1 — control plane only |
-| Web App | **`app-breakpoint-pv7002.azurewebsites.net`** | `DOTNETCORE:10.0`, https-only, FTPS disabled, min TLS 1.2, HTTP/2, **WebSockets on**, Always On; system MI principalId **`a1bca2ce-fbdc-4e75-bfeb-08ad9100db47`**; health check path **not set yet** → `/health/live` (§13.7, ADR-031) |
+| Web App | **`app-breakpoint-pv7002.azurewebsites.net`** | `DOTNETCORE:10.0`, https-only, FTPS disabled, min TLS 1.2, HTTP/2, **WebSockets on**, Always On; system MI principalId **`a1bca2ce-fbdc-4e75-bfeb-08ad9100db47`**; health check path **`/health/live`** (ADR-031) |
 | App Service plan | `asp-slowshop-prod` | Linux B1 — Slowshop only |
-| Web App | **`app-slowshop-pv7002.azurewebsites.net`** | same hardening (no WebSockets needed); system MI principalId **`d4277b72-c667-43d4-81b1-bd73942f5d3d`** |
-| Key Vault | `kv-coursesmith-pv7002` (`https://kv-coursesmith-pv7002.vault.azure.net/`) | RBAC |
+| Web App | **`app-slowshop-pv7002.azurewebsites.net`** | same hardening (no WebSockets needed); system MI principalId **`d4277b72-c667-43d4-81b1-bd73942f5d3d`**; health check path **`/health/live`** |
+| Key Vault | `kv-coursesmith-pv7002` (`https://kv-coursesmith-pv7002.vault.azure.net/`) | RBAC; secrets `bootstrap-admin-password` (no longer referenced, kept to restore the admin), `slowshop-verification-token` |
 | Storage | `stcoursesmithpv7002` | Standard_LRS, private; container **`dataprotection`** |
 | Log Analytics | `log-coursesmith-prod` | cap 0.1 GB/day, 30 days |
 | App Insights | `appi-coursesmith-prod` → platform (`app-breakpoint`); `appi-slowshop-prod` → Slowshop | both workspace-based on `log-coursesmith-prod` |
@@ -652,13 +652,14 @@ ALTER ROLE db_ddladmin ADD MEMBER [...]; ALTER ROLE db_datareader ADD MEMBER [..
 ```
 
 **App settings already set**
-- `app-breakpoint-pv7002`: everything listed in §13.4 (`ConnectionStrings__Default` → DB `breakpoint`, App Insights = `appi-coursesmith-prod`).
-- `app-slowshop-pv7002`: `ASPNETCORE_ENVIRONMENT=Production`, `APPLICATIONINSIGHTS_CONNECTION_STRING` (= `appi-slowshop-prod`), `ConnectionStrings__Default` → DB `slowshop` (same format), `KeyVault__Uri`, `Demo__Regression=false`. **`Verification__Token` not set** (§13.7).
+- `app-breakpoint-pv7002`: everything listed in §13.4 (`ConnectionStrings__Default` → DB `breakpoint`, App Insights = `appi-coursesmith-prod`) + `Bootstrap__AdminEmail`. `Bootstrap__AdminPassword` (Key Vault reference) was removed after the first admin login (2026-12-12).
+- `app-slowshop-pv7002`: `ASPNETCORE_ENVIRONMENT=Production`, `APPLICATIONINSIGHTS_CONNECTION_STRING` (= `appi-slowshop-prod`), `ConnectionStrings__Default` → DB `slowshop` (same format), `KeyVault__Uri`, `Demo__Regression=false`, `Verification__Token=@Microsoft.KeyVault(SecretUri=.../secrets/slowshop-verification-token/)` (token of the production Slowshop target).
 
 **Azure DevOps**
 - Organization `https://dev.azure.com/pavlovus7002`, private project `pavlovus7002`.
 - Service connection **`azure-coursesmith-prod`**: ARM, **workload identity federation**, scoped to `rg-coursesmith-prod`, id `12bb5a2d-32a6-4fbf-a60f-d3d1912e10a4`; not authorized for all pipelines (first run asks for approval).
-- Parallel jobs page shows Microsoft-hosted **1 job / 1800 min per month**, self-hosted 1 job — **unverified until the first pipeline run.**
+- Parallel jobs: Microsoft-hosted **1 job / 1800 min per month**, self-hosted 1 job — **verified by the first pipeline run (2026-12-12).**
+- Pipeline created from `pipelines/azure-pipelines.yml` (GitHub app, repo `pavlovus/breakpoint`); service connection and environment `production` permitted for it on the first run.
 
 **Shape of the commands used** (for Bicep translation later)
 ```bash
@@ -676,8 +677,8 @@ az role assignment create --assignee-object-id <mi> --assignee-principal-type Se
 ```
 
 ### 13.7 Remaining infrastructure tasks
-- [ ] **M1:** set App Service health check path **`/health/live`** on both web apps **after** the first deployment (ADR-031: probing `/health/ready` every minute would keep the free serverless DBs awake 24/7): `az webapp config set -g rg-coursesmith-prod -n <app> --generic-configurations '{"healthCheckPath": "/health/live"}'`.
-- [ ] **M1:** Slowshop `Verification__Token` — after creating the Slowshop target in Breakpoint, store the generated token as Key Vault secret `slowshop-verification-token` and reference it: `Verification__Token=@Microsoft.KeyVault(SecretUri=...)`.
+- [x] **M1:** set App Service health check path **`/health/live`** on both web apps **after** the first deployment (ADR-031: probing `/health/ready` every minute would keep the free serverless DBs awake 24/7): `az webapp config set -g rg-coursesmith-prod -n <app> --generic-configurations '{"healthCheckPath": "/health/live"}'` (2026-12-12).
+- [x] **M1:** Slowshop `Verification__Token` — after creating the Slowshop target in Breakpoint, store the generated token as Key Vault secret `slowshop-verification-token` and reference it: `Verification__Token=@Microsoft.KeyVault(SecretUri=...)` (2026-12-12).
 - [ ] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)**.
 - [ ] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval.
 - [ ] **M5:** action group `ag-breakpoint` + alerts (§16.3).
@@ -729,9 +730,9 @@ The VM is the **load generator**. Linux work here is real: a long-running networ
 
 ### 15.1 Setup checklist
 - [x] Organization + project (`pavlovus7002`), service connection `azure-coursesmith-prod` with workload identity federation (2026-12-08).
-- [x] Repo: **GitHub `pavlovus/breakpoint` (public)**, branch `main` (ADR-010). [ ] Connect it to Azure Pipelines via the GitHub app (M1, T1.4).
-- [~] Parallelism: free grant shown but unverified → run a trivial pipeline first; if it fails with "No hosted parallelism has been purchased or granted", submit the request form and use a self-hosted agent meanwhile.
-- [ ] Environments: `production` (approval: me), `agents` (VM resource `vm-bp-agent-01`).
+- [x] Repo: **GitHub `pavlovus/breakpoint` (public)**, branch `main` (ADR-010). [x] Connected to Azure Pipelines via the GitHub app (2026-12-12).
+- [x] Parallelism: the free Microsoft-hosted grant works (first pipeline run, 2026-12-12).
+- [~] Environments: [x] `production` (approval: me); [ ] `agents` (VM resource `vm-bp-agent-01`, M5).
 - [ ] Secret variables: `BreakpointCiToken`, `SlowshopVerificationToken` (or Key Vault-linked variable group).
 
 ### 15.2 Pipeline (`pipelines/azure-pipelines.yml`)
@@ -833,8 +834,9 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 - [x] Read this file once fully; note questions in §24.
 - [x] Decide ADR-010 (GitHub public + Azure Pipelines); repo `pavlovus/breakpoint`; added `FULL_CONTEXT.md`, `CLAUDE.md`, `.gitignore`, `.gitattributes`, `.editorconfig`, `Directory.Build.props`, `global.json`, `.config/dotnet-tools.json` (2026-12-11).
 - [x] SSH key: existing `~/.ssh/id_ed25519` on my MacBook is used (public part registered on the VM; private key never leaves the laptop).
-- [~] Local tools: .NET 10 SDK, Node LTS, Docker, Azure CLI, `dotnet-ef`, Git. Check `dotnet --info`, machine architecture (SQL Server container is x64).
+- [x] Local tools: .NET 10 SDK, Node LTS, Docker, Azure CLI, `dotnet-ef`, Git. Check `dotnet --info`, machine architecture (SQL Server container is x64).
   - 2026-12-11 check: MacBook **arm64**; Node 24.10 / npm 11.6 ✅; Azure CLI 2.94 ✅; Docker 29.4 installed (daemon must be running); **only .NET SDK 11.0.101 installed** — `global.json` requires the 10.0 SDK → `brew install --cask dotnet-sdk@10` (side by side); then `dotnet tool restore` for `dotnet-ef` 10.0.16.
+  - 2026-12-12: .NET SDK 10.0.405 installed ✅; `dotnet tool restore` ✅.
 - [x] Azure infrastructure provisioned (§13.6), SSH key registered on the VM.
 - [ ] Test SSH: `ssh azureuser@57.174.224.32` (start the VM first if it was auto-shut down).
 
@@ -881,9 +883,9 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Milestone | Status | Notes / date |
 |---|---|---|
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
-| Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; .NET 10 SDK + SSH test pending |
-| M1 Walking skeleton | 🟡 | 2026-12-11: T1.1–T1.3 done + pipeline YAML (T1.4); 24 .NET + 3 web tests green; local E2E OK. Pending (manual): create the Azure DevOps pipeline from `pipelines/azure-pipelines.yml`, first run, health check path, App Insights check |
-| M2 Accounts/targets/scenarios | 🟡 | 2026-12-12: T2.1–T2.4 code complete. 190 .NET tests (56 API integration, 116 engine, 18 Slowshop) + 34 web tests green; login → demo project → "Verify now" against a local Slowshop checked live. Pending: prod DoD (needs the M1 deploy), Bootstrap admin settings in App Service |
+| Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed. SSH test pending |
+| M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
+| M2 Accounts/targets/scenarios | 🟡 | 2026-12-12: T2.1–T2.4 code complete; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, auth cookies survive an app restart. Pending: save a scenario in prod (last DoD item) |
 | M3 Engine + agent + lifecycle | ☐ | |
 | M4 Live view + report | ☐ | |
 | M5 CI gate + polish + ops | ☐ | |
@@ -1040,12 +1042,12 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 - [ ] .NET 10 runtime installation on Ubuntu 24.04 (Ubuntu feed vs Microsoft feed).
 - [ ] App Service B1: WebSockets + Always On available (expected yes) — verify SignalR works through it.
 - [ ] Azure DevOps Environment VM resource with a personal MSA-based org — registration script works on Ubuntu 24.04?
-- [ ] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? If not → `Active Directory Managed Identity`.
-- [ ] Hosted parallelism really runs (first pipeline).
+- [x] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? → **Yes** (2026-12-12): the web apps reach SQL with their managed identities, and the migration bundles in `AzureCLI@2` with the service connection's federated credential.
+- [x] Hosted parallelism really runs (first pipeline) → yes (2026-12-12).
 - [ ] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README.
 - [x] GitHub vs Azure Repos → GitHub public (ADR-010).
 - [ ] Product name "Breakpoint" — conflicts with existing products? (working title)
-- [ ] Data Protection keys in production: on App Service they default to `%HOME%/ASP.NET/DataProtection-Keys` (persisted, shared storage) — verify after the first deploy that a restart keeps users signed in; otherwise add `PersistKeysToAzureBlobStorage` (§6.3) before the demo.
+- [x] Data Protection keys in production: on App Service they default to `%HOME%/ASP.NET/DataProtection-Keys` (persisted, shared storage) — verify after the first deploy that a restart keeps users signed in; otherwise add `PersistKeysToAzureBlobStorage` (§6.3) before the demo. → **Restart keeps users signed in** (2026-12-12); Blob persistence not needed for one instance (revisit with scale-out, E15).
 - [x] `Testcontainers.MsSql` on arm64 → works under Rosetta (M1/M2 integration tests run locally).
 - [x] OS/architecture of my laptop → macOS **arm64** (Apple Silicon). The `mcr.microsoft.com/mssql/server` image is x64-only → runs under Rosetta emulation in Docker Desktop (enable "Use Rosetta for x86_64/amd64 emulation").
 
