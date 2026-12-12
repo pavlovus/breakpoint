@@ -101,9 +101,9 @@ stages:
           # EF migration bundles: self-contained executables that apply pending migrations (ADR-005).
           - script: |
               set -euo pipefail
-              dotnet ef migrations bundle --project src/Breakpoint.Api -c $(buildConfiguration) \
+              dotnet ef migrations bundle --project src/Breakpoint.Api --configuration $(buildConfiguration) \
                 --self-contained -r linux-x64 --force -o $(Build.ArtifactStagingDirectory)/drop/efbundle-breakpoint
-              dotnet ef migrations bundle --project src/Slowshop.Api -c $(buildConfiguration) \
+              dotnet ef migrations bundle --project src/Slowshop.Api --configuration $(buildConfiguration) \
                 --self-contained -r linux-x64 --force -o $(Build.ArtifactStagingDirectory)/drop/efbundle-slowshop
             displayName: Build EF migration bundles
 
