@@ -473,7 +473,8 @@ POST /api/agent/runs/{id}/finished { reason: Completed|Cancelled|Failed, error? 
 
 ### 9.1 Execution model (closed)
 - **Virtual user (VU)** = an async loop: for each step → build request → send → read body → classify → record → `Task.Delay(thinkTime)`; repeat until stopped.
-- **Scheduler** ticks every 100 ms, computes the target VU count from the stages (linear interpolation) and starts/stops VUs to match. Stopping = set a per-VU stop flag (finish current iteration, max 5 s), then cancel.
+- **Scheduler** ticks every 100 ms, computes the target VU count from the stages (linear interpolation) and starts/stops VUs to match. Stopping = set a per-VU stop flag (finish current iteration, max 5 s), then cancel. At the planned end of the run all VUs are cancelled at once (in-flight requests are excluded), so no data lands after the planned duration.
+- **Rate cap** (`RequestRateLimiter`): token bucket without burst (GCRA): every request reserves the next slot, slots are 1/cap apart, so no 1-second window holds more than cap + 1 requests, even right after an idle phase.
 - **Little's law** to explain results: `throughput (rps) ≈ VUs / (response time + think time)`. When response time grows, throughput of a closed model **automatically drops** — that is why a plateau in rps while VUs grow means saturation.
 - **Coordinated omission (known limitation):** in a closed model a slow response delays the next request of that VU, so the load generator "politely waits" and under-reports the latency users would experience at a fixed arrival rate. Documented in the report footer and `docs/load-model.md`; fixed by the open model (F-19: constant arrival rate, requests scheduled by time, latency measured from the *intended* send time).
 
@@ -486,8 +487,9 @@ POST /api/agent/runs/{id}/finished { reason: Completed|Cancelled|Failed, error? 
 
 ### 9.3 Measurement
 - Timestamps via `Stopwatch.GetTimestamp()`, converted to µs.
-- Recording into a per-second, per-step histogram **without locks on the hot path**: each VU records into a thread-safe recorder (HdrHistogram `Recorder` pattern or `ThreadLocal`/striped histograms merged every second).
-- The aggregator closes a second when the wall clock passes it (+200 ms grace for late completions; very late completions go into the current second and are counted as such — documented).
+- Recording into a per-second, per-step histogram **without locks on the hot path** (`MetricsRecorder`): VUs record with atomic increments into the active interval; once per second the flusher swaps in a second (reused) interval and waits, with a writer/reader phaser, until no writer is still inside the old one. No count is lost or lands in an already-sent second, and no grace period is needed.
+- A request belongs to the second in which it **completed**. Seconds are numbered from the run start (0-based); every second reports every step (zero rows included), so charts have no gaps.
+- The latency histogram holds every request that got an answer **or timed out** (a timeout is what the user waited); connection errors are counted but not in the histogram (a refused connect takes microseconds and would flatter p50). Cancelled requests are excluded everywhere.
 
 ### 9.4 Agent self-protection
 - Rate limiter (token bucket) at the cap rps across all VUs.
