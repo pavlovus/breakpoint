@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.5 — 2026-12-12. M1 done: both apps deployed by the Azure DevOps pipeline and healthy in production; M2 code complete and the Slowshop target verified in production (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.5 — 2026-12-12. M1 and M2 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified and a scenario is saved (§19.3). Next: M3. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -732,7 +732,7 @@ The VM is the **load generator**. Linux work here is real: a long-running networ
 - [x] Organization + project (`pavlovus7002`), service connection `azure-coursesmith-prod` with workload identity federation (2026-12-08).
 - [x] Repo: **GitHub `pavlovus/breakpoint` (public)**, branch `main` (ADR-010). [x] Connected to Azure Pipelines via the GitHub app (2026-12-12).
 - [x] Parallelism: the free Microsoft-hosted grant works (first pipeline run, 2026-12-12).
-- [~] Environments: [x] `production` (approval: me); [ ] `agents` (VM resource `vm-bp-agent-01`, M5).
+- [~] Environments: [x] `production` (approval: me, added 2026-12-12 after the first run); [ ] `agents` (VM resource `vm-bp-agent-01`, M5).
 - [ ] Secret variables: `BreakpointCiToken`, `SlowshopVerificationToken` (or Key Vault-linked variable group).
 
 ### 15.2 Pipeline (`pipelines/azure-pipelines.yml`)
@@ -885,7 +885,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
 | Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed. SSH test pending |
 | M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
-| M2 Accounts/targets/scenarios | 🟡 | 2026-12-12: T2.1–T2.4 code complete; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, auth cookies survive an app restart. Pending: save a scenario in prod (last DoD item) |
+| M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
 | M3 Engine + agent + lifecycle | ☐ | |
 | M4 Live view + report | ☐ | |
 | M5 CI gate + polish + ops | ☐ | |
