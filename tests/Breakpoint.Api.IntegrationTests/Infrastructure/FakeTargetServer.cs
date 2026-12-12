@@ -53,13 +53,22 @@ public sealed class FakeTargetServer : IAsyncDisposable
         return server;
     }
 
-    /// <summary>Serves <paramref name="content"/> at the verification file path.</summary>
-    public void ServeVerificationFile(string content) => Handler = async context =>
+    /// <summary>
+    /// Serves <paramref name="content"/> at the verification file path; everything else goes to
+    /// <paramref name="site"/> (default: 404).
+    /// </summary>
+    public void ServeVerificationFile(string content, RequestDelegate? site = null) => Handler = async context =>
     {
         if (context.Request.Path == "/.well-known/breakpoint-verification.txt")
         {
             context.Response.ContentType = "text/plain";
             await context.Response.WriteAsync(content);
+            return;
+        }
+
+        if (site is not null)
+        {
+            await site(context);
             return;
         }
 

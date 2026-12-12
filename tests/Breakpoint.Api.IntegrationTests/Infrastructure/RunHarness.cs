@@ -8,6 +8,7 @@ using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Contracts.Agents;
 using Breakpoint.Engine.Metrics;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -38,6 +39,8 @@ public sealed class RunHarness : IAsyncDisposable
     public FakeTargetServer Site { get; }
 
     public TestClock Clock { get; }
+
+    private string _verificationFile = string.Empty;
 
     public HttpClient User { get; private set; } = null!;
 
@@ -75,11 +78,15 @@ public sealed class RunHarness : IAsyncDisposable
         harness.ProjectId = await TargetsTests.CreateProjectAsync(harness.User);
         var target = await TargetsTests.CreateTargetAsync(harness.User, harness.ProjectId, site.HttpOrigin);
         harness.TargetId = target.Id;
+        harness._verificationFile = target.Verification.FileContent;
         site.ServeVerificationFile(target.Verification.FileContent);
         (await harness.User.PostAsync($"/api/targets/{target.Id}/verify", null, Ct)).EnsureSuccessStatusCode();
         harness.ScenarioId = await harness.CreateScenarioAsync();
         return harness;
     }
+
+    /// <summary>What the target site answers, beside the verification file (which keeps the target verified).</summary>
+    public void ServeSite(RequestDelegate site) => Site.ServeVerificationFile(_verificationFile, site);
 
     private static async Task ResetAsync(string connectionString)
     {
@@ -93,8 +100,8 @@ public sealed class RunHarness : IAsyncDisposable
         await command.ExecuteNonQueryAsync(Ct);
     }
 
-    /// <summary>Two steps, 10 s ramp to <paramref name="virtualUsers"/> + 20 s hold = 30 s planned.</summary>
-    public async Task<Guid> CreateScenarioAsync(int virtualUsers = 10)
+    /// <summary>Two steps; by default a 10 s ramp to <paramref name="virtualUsers"/> + 20 s hold = 30 s planned.</summary>
+    public async Task<Guid> CreateScenarioAsync(int virtualUsers = 10, int rampSeconds = 10, int holdSeconds = 20)
     {
         var response = await User.PostAsJsonAsync($"/api/projects/{ProjectId}/scenarios", new
         {
@@ -103,7 +110,7 @@ public sealed class RunHarness : IAsyncDisposable
             definition = new
             {
                 steps = new object[] { new { name = "List", method = "GET", path = "/api/products" }, new { name = "Search", method = "GET", path = "/api/search?q=x" } },
-                stages = new object[] { new { durationSeconds = 10, targetVirtualUsers = virtualUsers }, new { durationSeconds = 20, targetVirtualUsers = virtualUsers } },
+                stages = new object[] { new { durationSeconds = rampSeconds, targetVirtualUsers = virtualUsers }, new { durationSeconds = holdSeconds, targetVirtualUsers = virtualUsers } },
                 thresholds = new { p95LatencyMs = 500 },
             },
         }, Ct);
