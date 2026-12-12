@@ -891,7 +891,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Day 0 (repo, local tools) | ✅ | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed, SSH to the VM works |
 | M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
 | M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
-| M3 Engine + agent + lifecycle | ☐ | |
+| M3 Engine + agent + lifecycle | 🟡 | 2026-12-12: T3.1–T3.3 done and tested locally (320 .NET + 34 web tests green, incl. real agent ↔ real control plane end to end); T3.4 scripts, units and runbook ready (`deploy/vm`, `docs/runbooks/vm-setup.md`), deploy/rollback tested in a container. **Left for the DoD:** push + production deploy, bootstrap the VM, register the agent, run against Slowshop, measure 1 GB RAM at cap (§24) |
 | M4 Live view + report | ☐ | |
 | M5 CI gate + polish + ops | ☐ | |
 | Phase B items | ☐ | |
