@@ -38,6 +38,14 @@ public sealed class CapacityAnalyzerTests
     }
 
     [Fact]
+    public void On_equal_load_the_later_good_window_is_the_capacity_point()
+    {
+        var result = CapacityAnalyzer.Analyze([W(0, 50, 200, 100), W(1, 50, 200, 100), W(2, 50, 200, 100)], P95Under500, 1000);
+
+        Assert.Equal(20, result.CapacityPoint!.StartSecond);
+    }
+
+    [Fact]
     public void A_breach_from_the_first_window_leaves_no_capacity_point()
     {
         var result = CapacityAnalyzer.Analyze([W(0, 10, 10, 900), W(1, 20, 12, 1200), W(2, 30, 12, 1500)], P95Under500, 300);

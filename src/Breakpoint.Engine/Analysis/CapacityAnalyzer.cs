@@ -76,9 +76,10 @@ public static class CapacityAnalyzer
                 }
             }
 
+            // On equal load the later window wins: it held that load for longer.
             capacity = judged.Take(breachIndex ?? judged.Count)
                 .Where(w => w.MeetsThresholds == true)
-                .MaxBy(w => (w.AverageVirtualUsers, w.RequestsPerSecond));
+                .MaxBy(w => (w.AverageVirtualUsers, w.RequestsPerSecond, w.StartSecond));
             breach = breachIndex is { } b ? judged[b] : null;
         }
 
