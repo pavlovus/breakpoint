@@ -221,7 +221,8 @@ public sealed class RunHarness : IAsyncDisposable
 
     public sealed record RunDto(
         Guid Id, Guid? ScenarioId, string ScenarioName, string TargetOrigin, string Status, bool CancelRequested, string? Label,
-        DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, int PlannedDurationSeconds, int PeakVirtualUsers, string? FailureReason, string? Error);
+        DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, int PlannedDurationSeconds, int PeakVirtualUsers, string? FailureReason, string? Error,
+        string? Verdict = null);
 
     public sealed record AgentDto(Guid Id, string Name, bool IsEnabled, bool Online, string? Version, Guid? CurrentRunId);
 
