@@ -1,0 +1,154 @@
+import { z } from 'zod'
+import type { HttpMethod, ScenarioDefinition } from '../api/types'
+
+// Client-side mirror of the server rules (ScenarioValidator, FR-04 AC2) for instant feedback. The server
+// stays the source of truth: its field errors are mapped back onto the same form paths.
+export const CAPS = { maxVirtualUsers: 200, maxDurationSeconds: 600 } as const
+export const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+const FORBIDDEN_HEADERS = new Set([
+  'host', 'content-length', 'connection', 'transfer-encoding', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-connection', 'expect',
+])
+const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+const int = (min: number, max: number, label: string) =>
+  z.number({ error: `${label} is required.` }).int(`${label} must be a whole number.`).min(min, `${label} must be at least ${min}.`).max(max, `${label} must be at most ${max}.`)
+
+/** Optional numbers are strings in the form ('' = not set), so an empty input never becomes NaN. */
+const optionalNumber = (min: number, max: number, message: string) =>
+  z.string().refine((s) => {
+    if (s.trim() === '') return true
+    const n = Number(s)
+    return Number.isFinite(n) && n >= min && n <= max
+  }, message)
+
+export function pathError(path: string): string | undefined {
+  if (!path.startsWith('/')) return 'Path must start with /.'
+  if (path.startsWith('//') || path.includes('\\')) return 'Path cannot change the origin (no //host, no backslashes).'
+  if (/[\s#]/.test(path) || [...path].some((c) => c.charCodeAt(0) < 32)) return 'No spaces, control characters or #fragment (use %20).'
+  return undefined
+}
+
+const headerSchema = z.object({
+  name: z.string().regex(HEADER_TOKEN, 'Invalid header name.').refine((n) => !FORBIDDEN_HEADERS.has(n.toLowerCase()), 'Set by Breakpoint; cannot be overridden.'),
+  value: z.string().max(4096, 'At most 4096 characters.').refine((v) => !/[\r\n]/.test(v), 'No line breaks.'),
+})
+
+const stepSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z.string().max(2000, 'At most 2000 characters.').superRefine((path, ctx) => {
+    const error = pathError(path)
+    if (error) ctx.addIssue({ code: 'custom', message: error })
+  }),
+  headers: z.array(headerSchema).max(10, 'At most 10 headers.').superRefine((headers, ctx) => {
+    const seen = new Set<string>()
+    headers.forEach((h, i) => {
+      const key = h.name.toLowerCase()
+      if (seen.has(key)) ctx.addIssue({ code: 'custom', message: 'Duplicate header.', path: [i, 'name'] })
+      seen.add(key)
+    })
+  }),
+  body: z.string().refine((b) => new TextEncoder().encode(b).length <= 16 * 1024, 'Body must be at most 16 KB.'),
+  expectedStatus: optionalNumber(100, 599, 'Status must be between 100 and 599.'),
+  thinkTimeMs: int(0, 10_000, 'Think time'),
+})
+
+const stageSchema = z.object({
+  durationSeconds: int(1, CAPS.maxDurationSeconds, 'Duration'),
+  targetVirtualUsers: int(0, CAPS.maxVirtualUsers, 'Virtual users'),
+})
+
+export const scenarioFormSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
+  targetId: z.string().min(1, 'Choose a target.'),
+  definition: z.object({
+    steps: z.array(stepSchema).min(1, 'Add at least one step.').max(10, 'At most 10 steps.'),
+    stages: z
+      .array(stageSchema)
+      .min(1, 'Add at least one stage.')
+      .max(10, 'At most 10 stages.')
+      .superRefine((stages, ctx) => {
+        const total = stages.reduce((sum, s) => sum + (Number.isFinite(s.durationSeconds) ? s.durationSeconds : 0), 0)
+        if (total > CAPS.maxDurationSeconds) {
+          ctx.addIssue({ code: 'custom', message: `Total duration is ${total} s; the maximum is ${CAPS.maxDurationSeconds} s.` })
+        }
+        if (stages.every((s) => !(s.targetVirtualUsers >= 1))) {
+          ctx.addIssue({ code: 'custom', message: 'At least one stage needs 1 or more virtual users.' })
+        }
+      }),
+    requestTimeoutSeconds: int(1, 30, 'Timeout'),
+    thresholds: z.object({
+      p95LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
+      p99LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
+      maxErrorRatePercent: optionalNumber(0, 100, 'Between 0 and 100 %.'),
+    }),
+  }),
+})
+
+export type ScenarioForm = z.infer<typeof scenarioFormSchema>
+export type StepForm = ScenarioForm['definition']['steps'][number]
+
+export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0 })
+
+const fromOptional = (s: string): number | null => (s.trim() === '' ? null : Number(s))
+const toOptional = (n: number | null | undefined): string => (n === null || n === undefined ? '' : String(n))
+
+export function toForm(name: string, targetId: string, definition: ScenarioDefinition): ScenarioForm {
+  return {
+    name,
+    targetId,
+    definition: {
+      steps: definition.steps.map((s) => ({
+        name: s.name,
+        method: s.method,
+        path: s.path,
+        headers: s.headers ?? [],
+        body: s.body ?? '',
+        expectedStatus: toOptional(s.expectedStatus),
+        thinkTimeMs: s.thinkTimeMs,
+      })),
+      stages: definition.stages.map((s) => ({ ...s })),
+      requestTimeoutSeconds: definition.requestTimeoutSeconds,
+      thresholds: {
+        p95LatencyMs: toOptional(definition.thresholds?.p95LatencyMs),
+        p99LatencyMs: toOptional(definition.thresholds?.p99LatencyMs),
+        maxErrorRatePercent: toOptional(definition.thresholds?.maxErrorRatePercent),
+      },
+    },
+  }
+}
+
+export function toDefinition(form: ScenarioForm): ScenarioDefinition {
+  const { thresholds } = form.definition
+  const p95 = fromOptional(thresholds.p95LatencyMs)
+  const p99 = fromOptional(thresholds.p99LatencyMs)
+  const errorRate = fromOptional(thresholds.maxErrorRatePercent)
+  return {
+    steps: form.definition.steps.map((s) => ({
+      name: s.name.trim(),
+      method: s.method,
+      path: s.path,
+      headers: s.headers,
+      body: s.body === '' ? null : s.body,
+      expectedStatus: fromOptional(s.expectedStatus),
+      thinkTimeMs: s.thinkTimeMs,
+    })),
+    stages: form.definition.stages,
+    requestTimeoutSeconds: form.definition.requestTimeoutSeconds,
+    thresholds: p95 === null && p99 === null && errorRate === null ? null : { p95LatencyMs: p95, p99LatencyMs: p99, maxErrorRatePercent: errorRate },
+  }
+}
+
+/** A sensible starting point for "New scenario": a short ramp to 10 users, then hold. */
+export const defaultDefinition = (): ScenarioDefinition => ({
+  steps: [{ name: 'Home page', method: 'GET', path: '/', headers: [], body: null, expectedStatus: null, thinkTimeMs: 500 }],
+  stages: [
+    { durationSeconds: 30, targetVirtualUsers: 10 },
+    { durationSeconds: 60, targetVirtualUsers: 10 },
+  ],
+  requestTimeoutSeconds: 10,
+  thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },
+})
+
+/** "definition.steps[0].path" (server) → "definition.steps.0.path" (react-hook-form). */
+export const toFormPath = (serverKey: string): string => serverKey.replace(/\[(\d+)\]/g, '.$1')
