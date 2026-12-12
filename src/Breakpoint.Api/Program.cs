@@ -43,7 +43,12 @@ var app = builder.Build();
 app.UseForwardedHeaders();
 app.UseRequestDecompression();
 
-app.UseExceptionHandler();
+// A malformed or oversized request (e.g. a gzip body that inflates past the size limit) is the client's
+// fault: answer with the status Kestrel chose (400/413), not 500.
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    StatusCodeSelector = exception => exception is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status500InternalServerError,
+});
 app.UseStatusCodePages();
 
 // The SPA bundle (built into wwwroot by the pipeline) is public; data comes from authorized /api calls.
