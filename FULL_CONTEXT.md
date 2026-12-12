@@ -838,7 +838,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
   - 2026-12-11 check: MacBook **arm64**; Node 24.10 / npm 11.6 ✅; Azure CLI 2.94 ✅; Docker 29.4 installed (daemon must be running); **only .NET SDK 11.0.101 installed** — `global.json` requires the 10.0 SDK → `brew install --cask dotnet-sdk@10` (side by side); then `dotnet tool restore` for `dotnet-ef` 10.0.16.
   - 2026-12-12: .NET SDK 10.0.405 installed ✅; `dotnet tool restore` ✅.
 - [x] Azure infrastructure provisioned (§13.6), SSH key registered on the VM.
-- [ ] Test SSH: `ssh azureuser@57.174.224.32` (start the VM first if it was auto-shut down).
+- [x] Test SSH: `ssh azureuser@57.174.224.32` (start the VM first if it was auto-shut down) — works (2026-12-12).
 
 ### 19.2 Milestones (Phase A)
 
@@ -883,7 +883,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Milestone | Status | Notes / date |
 |---|---|---|
 | Azure + DevOps infrastructure | ✅ | 2026-12-08/09, §13.6 |
-| Day 0 (repo, local tools) | 🟡 | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed. SSH test pending |
+| Day 0 (repo, local tools) | ✅ | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed, SSH to the VM works |
 | M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
 | M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
 | M3 Engine + agent + lifecycle | ☐ | |
