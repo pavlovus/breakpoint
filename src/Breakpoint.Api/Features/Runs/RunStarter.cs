@@ -1,0 +1,122 @@
+using System.Text.Json;
+using Breakpoint.Api.Data;
+using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Features.Scenarios;
+using Breakpoint.Api.Features.Targets;
+using Breakpoint.Api.Infrastructure;
+using Breakpoint.Contracts;
+using Breakpoint.Contracts.Scenarios;
+using Breakpoint.Engine.Scenarios;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Breakpoint.Api.Features.Runs;
+
+/// <summary>
+/// Every check before load may be sent (FR-05 AC2), in one place for the UI and (M5) the CI API: the
+/// scenario is the caller's, the kill switch is off, the scenario is still valid under today's caps, the
+/// target is verified and <b>still serves its token right now</b> (FR-03 AC4), the daily quota is not used up.
+/// </summary>
+public sealed partial class RunStarter(
+    AppDbContext db,
+    TargetVerifier verifier,
+    KillSwitch killSwitch,
+    RunSignals signals,
+    IOptions<SafetyLimits> limits,
+    TimeProvider clock,
+    ILogger<RunStarter> logger)
+{
+    public async Task<RunStartResult> StartAsync(Guid scenarioId, RunTrigger trigger, string? label, Guid userId, CancellationToken cancellationToken)
+    {
+        // Through the owner filter: another user's scenario is simply not found.
+        var scenario = await db.Scenarios.Include(s => s.Target).SingleOrDefaultAsync(s => s.Id == scenarioId, cancellationToken);
+        if (scenario is null)
+        {
+            return RunStartResult.Problem(StatusCodes.Status404NotFound, "Scenario not found.");
+        }
+
+        if (await killSwitch.IsOnAsync(db, cancellationToken))
+        {
+            return RunStartResult.Problem(StatusCodes.Status409Conflict, "Load testing is paused by an administrator (kill switch).");
+        }
+
+        var definition = JsonSerializer.Deserialize<ScenarioDefinition>(scenario.Definition, ScenariosController.DefinitionJson)!;
+        var errors = ScenarioValidator.Validate(definition, limits.Value);
+        if (errors.Count > 0)
+        {
+            return RunStartResult.Invalid(errors.ToDictionary(e => e.Key.Length == 0 ? "definition" : $"definition.{e.Key}", e => e.Value));
+        }
+
+        var now = clock.GetUtcNow();
+        var target = scenario.Target;
+        if (target.VerifiedAt is null || target.VerificationExpiresAt <= now)
+        {
+            return RunStartResult.Problem(
+                StatusCodes.Status409Conflict, $"{target.Origin} is not verified (or its verification expired). Verify the target first.");
+        }
+
+        var since = now.AddDays(-1);
+        var startedToday = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter])
+            .CountAsync(r => r.StartedByUserId == userId && r.QueuedAt > since, cancellationToken);
+        if (startedToday >= limits.Value.MaxRunsPerUserPerDay)
+        {
+            return RunStartResult.Problem(
+                StatusCodes.Status429TooManyRequests, $"Daily limit reached: at most {limits.Value.MaxRunsPerUserPerDay} runs in 24 hours.");
+        }
+
+        // Ownership can change at any time: fetch the file again right before sending load.
+        var recheck = await verifier.VerifyAsync(target.Origin, target.VerificationToken, cancellationToken);
+        target.LastVerificationAttemptAt = now;
+        target.LastVerificationError = recheck.Error;
+        if (!recheck.Success)
+        {
+            // Same rule as "Verify now": a failed check withdraws the verification.
+            target.VerifiedAt = null;
+            target.VerificationExpiresAt = null;
+            await db.SaveChangesAsync(cancellationToken);
+            return RunStartResult.Problem(StatusCodes.Status409Conflict, $"Ownership re-check failed: {recheck.Error}");
+        }
+
+        var run = new Run
+        {
+            ProjectId = scenario.ProjectId,
+            ScenarioId = scenario.Id,
+            ScenarioName = scenario.Name,
+            TargetOrigin = target.Origin,
+            ScenarioSnapshot = scenario.Definition,
+            Trigger = trigger,
+            Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
+            StartedByUserId = userId,
+            QueuedAt = now,
+            PlannedDurationSeconds = definition.TotalDurationSeconds,
+            PeakVirtualUsers = definition.PeakVirtualUsers,
+        };
+        db.Runs.Add(run);
+        AuditLog.Add(db, now, userId, "run.start", nameof(Run), run.Id, new
+        {
+            scenarioId = scenario.Id,
+            targetOrigin = target.Origin,
+            peakVirtualUsers = run.PeakVirtualUsers,
+            durationSeconds = run.PlannedDurationSeconds,
+            trigger,
+            run.Label,
+        });
+        await db.SaveChangesAsync(cancellationToken);
+
+        signals.RunQueued();
+        LogRunQueued(run.Id, userId, run.PeakVirtualUsers, run.PlannedDurationSeconds);
+        return RunStartResult.Started(run);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} queued by {UserId}: {VirtualUsers} VUs, {DurationSeconds} s")]
+    private partial void LogRunQueued(Guid runId, Guid userId, int virtualUsers, int durationSeconds);
+}
+
+public sealed record RunStartResult(Run? Run, int StatusCode, string? Title, IDictionary<string, string[]>? Errors)
+{
+    public static RunStartResult Started(Run run) => new(run, StatusCodes.Status201Created, null, null);
+
+    public static RunStartResult Problem(int statusCode, string title) => new(null, statusCode, title, null);
+
+    public static RunStartResult Invalid(IDictionary<string, string[]> errors) => new(null, StatusCodes.Status400BadRequest, null, errors);
+}
