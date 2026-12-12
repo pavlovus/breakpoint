@@ -1,0 +1,56 @@
+# Breakpoint load agent (§14.2). Installed to /etc/systemd/system by bootstrap.sh.
+[Unit]
+Description=Breakpoint load agent
+Documentation=https://github.com/pavlovus/breakpoint/blob/main/docs/runbooks/vm-setup.md
+Wants=network-online.target
+# The IMDS/WireServer block must be in place before the agent can send a single packet.
+Requires=breakpoint-agent-guard.service
+After=network-online.target breakpoint-agent-guard.service
+
+[Service]
+# The agent calls sd_notify(READY=1) through UseSystemd(): `systemctl start` returns once it really runs.
+Type=notify
+User=bpagent
+Group=bpagent
+# Agent__ControlPlaneUrl, Agent__Id, Agent__Secret (root:bpagent 0640). Never in the unit: units are world-readable.
+EnvironmentFile=/etc/breakpoint-agent/agent.env
+Environment=DOTNET_ENVIRONMENT=Production
+Environment=Agent__StateFilePath=/run/breakpoint-agent/state
+WorkingDirectory=/opt/breakpoint-agent/current
+ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll
+Restart=always
+RestartSec=5
+# The host gives a running test 45 s to deliver its last metrics and the finish report.
+TimeoutStopSec=60
+# /run/breakpoint-agent (owned by bpagent, removed on stop): holds the state file deploy.sh reads.
+RuntimeDirectory=breakpoint-agent
+RuntimeDirectoryMode=0755
+
+# One socket per virtual user plus the pool: the default 1024 open files is far too low (§14.4).
+# limits.conf does not apply to systemd services; this does.
+LimitNOFILE=65535
+
+# Hardening: the agent needs outbound TCP and nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+# Not MemoryDenyWriteExecute: the .NET JIT needs writable+executable memory.
+
+[Install]
+WantedBy=multi-user.target

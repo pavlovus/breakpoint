@@ -1,0 +1,15 @@
+# Second layer behind the agent's AddressGuard (§14.2 item 7): drop anything the bpagent user sends to the
+# Azure Instance Metadata Service and WireServer, whatever the application does.
+[Unit]
+Description=Breakpoint agent egress guard (IMDS/WireServer block)
+Before=breakpoint-agent.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/breakpoint-agent/egress-guard.nft
+ExecStop=/usr/sbin/nft delete table inet breakpoint_agent_guard
+
+[Install]
+WantedBy=multi-user.target
