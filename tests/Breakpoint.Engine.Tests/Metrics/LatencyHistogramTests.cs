@@ -197,6 +197,59 @@ public sealed class LatencyHistogramTests
         Assert.Throws<FormatException>(() => LatencyHistogram.Decode(data));
     }
 
+    [Fact]
+    public void AddEncoded_merges_exactly_like_Add()
+    {
+        var a = With(100, 2_500, 70_000, 70_000);
+        var b = With(1, 3_000_000);
+        var expected = With(100, 2_500, 70_000, 70_000);
+        expected.Add(b);
+
+        a.AddEncoded(b.Encode());
+        a.AddEncoded(new LatencyHistogram().Encode());
+
+        Assert.Equal(expected.TotalCount, a.TotalCount);
+        Assert.Equal(expected.MaxValue, a.MaxValue);
+        Assert.Equal(expected.Encode(), a.Encode());
+    }
+
+    [Fact]
+    public void AddEncoded_keeps_a_larger_max_already_recorded()
+    {
+        var target = With(9_000_000);
+
+        target.AddEncoded(With(5).Encode());
+
+        Assert.Equal(9_000_000, target.MaxValue);
+        Assert.Equal(2, target.TotalCount);
+    }
+
+    [Theory]
+    [MemberData(nameof(Malformed))]
+    public void AddEncoded_leaves_the_histogram_unchanged_on_malformed_input(byte[] data)
+    {
+        var target = With(42, 42_000);
+        var before = target.Encode();
+
+        Assert.Throws<FormatException>(() => target.AddEncoded(data));
+
+        Assert.Equal(before, target.Encode());
+        Assert.Equal(2, target.TotalCount);
+    }
+
+    [Fact]
+    public void AddEncoded_rejects_a_valid_bucket_list_followed_by_garbage_without_adding_anything()
+    {
+        var target = With(42);
+        var valid = With(10, 20).Encode();
+        byte[] trailingGap = [.. valid, 3];
+
+        Assert.Throws<FormatException>(() => target.AddEncoded(trailingGap));
+
+        Assert.Equal(1, target.TotalCount);
+        Assert.Equal(42, target.MaxValue);
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(100.1)]

@@ -163,7 +163,39 @@ public sealed class LatencyHistogram
     {
         ArgumentNullException.ThrowIfNull(target);
         target.Reset();
+        target.AddEncoded(data);
+    }
 
+    /// <summary>
+    /// Adds the counts of an <see cref="Encode"/>d histogram (exact merge, like <see cref="Add"/>), touching only
+    /// its non-empty buckets: merging hundreds of stored seconds stays proportional to their size, not to the
+    /// 17 192 buckets each. The input is checked completely before anything is added, so on a
+    /// <see cref="FormatException"/> this histogram is unchanged.
+    /// </summary>
+    public void AddEncoded(ReadOnlySpan<byte> data)
+    {
+        var (total, max) = Validate(data);
+        if (total > long.MaxValue / 2 - _totalCount)
+        {
+            throw new FormatException("Histogram total is out of range.");
+        }
+
+        var position = 1;
+        ReadVarint(data, ref position);
+        var index = -1;
+        while (position < data.Length)
+        {
+            index += (int)ReadVarint(data, ref position) + 1;
+            _counts[index] += (long)ReadVarint(data, ref position);
+        }
+
+        _totalCount += total;
+        _max = Math.Max(_max, max);
+    }
+
+    /// <summary>Checks an encoded histogram without writing anything; returns its total count and max.</summary>
+    private static (long Total, long Max) Validate(ReadOnlySpan<byte> data)
+    {
         if (data.IsEmpty || data[0] != EncodingVersion)
         {
             throw new FormatException("Unknown histogram encoding.");
@@ -193,7 +225,6 @@ public sealed class LatencyHistogram
                 throw new FormatException("Histogram bucket is out of range.");
             }
 
-            target._counts[index] = (long)count;
             total += (long)count;
             if (total > long.MaxValue / 2)
             {
@@ -210,8 +241,7 @@ public sealed class LatencyHistogram
             throw new FormatException("Histogram max does not match its buckets.");
         }
 
-        target._totalCount = total;
-        target._max = (long)max;
+        return (total, (long)max);
     }
 
     /// <summary>Bucket of a value in [0, <see cref="MaxTrackableMicroseconds"/>].</summary>
