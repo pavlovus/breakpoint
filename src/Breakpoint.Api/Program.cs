@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Breakpoint.Api.Data;
+using Breakpoint.Api.Features.Agents;
 using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
@@ -34,11 +35,13 @@ builder.Services.AddHealthChecks()
 
 builder.Services.AddPlatformAuth(builder.Configuration);
 builder.Services.AddTargets(builder.Configuration, builder.Environment);
+builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.Configure<SafetyLimits>(builder.Configuration.GetSection(SafetyLimits.Section));
 
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseRequestDecompression();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
