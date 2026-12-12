@@ -159,6 +159,31 @@ describe('RunPage', () => {
     await waitFor(() => expect(hub.connection.stop).toHaveBeenCalled())
   })
 
+  it('reads the whole series again when the run ends, so seconds whose push was lost still reach the chart', async () => {
+    let status: Run = baseRun
+    let stored = [point(0)]
+    stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': () => ({ status: 200, body: status }),
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': () => ({ status: 200, body: stored }),
+      '/api/runs/r1/report': { status: 200, body: report },
+    })
+
+    renderAt('/runs/r1')
+    await screen.findByText('Live — updates every second.')
+    // Seconds 1 and 2 were stored, but their live pushes never arrived; only the end did.
+    stored = [point(0), point(1), point(2)]
+    status = { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Failed' }
+    act(() => hub.push('RunStatusChanged', status))
+
+    await screen.findByRole('heading', { name: 'Failed: thresholds were breached' })
+    fireEvent.click(screen.getByText('Show numbers'))
+    await waitFor(() =>
+      expect(within(screen.getByRole('table', { name: 'Per-second numbers of the run' })).getAllByRole('row')).toHaveLength(4),
+    )
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,

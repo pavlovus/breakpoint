@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useCancelRun, useRun, useRunReport, useRunScenario, useRunSeries } from '../api/hooks'
 import type { Run, RunReport, ScenarioDefinition, StepPoint } from '../api/types'
@@ -28,6 +28,7 @@ function RunView({ run }: { run: Run }) {
   const live = useLiveRun(run.id, active)
   const series = useRunSeries(run.id, { poll: active && !live.connected })
   const report = useRunReport(run.id, !active)
+  useFinalSeries(active, series.refetch)
   const thresholds = scenario.data?.thresholds ?? null
 
   return (
@@ -59,6 +60,18 @@ function RunView({ run }: { run: Run }) {
       {active && live.steps.length > 0 && scenario.data ? <LiveSteps steps={live.steps} scenario={scenario.data} /> : null}
     </>
   )
+}
+
+/**
+ * Reads the whole series once more when the run ends. Live pushes are best effort and polling only samples, so the
+ * last seconds before the end may be missing from the cache; the report counts them, the chart must too.
+ */
+function useFinalSeries(active: boolean, refetch: () => Promise<unknown>) {
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (wasActive.current && !active) void refetch()
+    wasActive.current = active
+  }, [active, refetch])
 }
 
 /** Re-renders every second while `ticking`, so elapsed time moves without waiting for data. */
