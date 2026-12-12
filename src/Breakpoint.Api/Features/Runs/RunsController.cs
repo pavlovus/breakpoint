@@ -105,16 +105,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
             })
             .ToListAsync(cancellationToken);
 
-        return rows.ConvertAll(r => new RunPoint(
-            r.Second,
-            r.ActiveVirtualUsers,
-            r.Requests,
-            r.Errors,
-            r.Requests == 0 ? 0 : Math.Round(100.0 * r.Errors / r.Requests, 2),
-            Milliseconds(r.P50Us),
-            Milliseconds(r.P95Us),
-            Milliseconds(r.P99Us),
-            Milliseconds(r.MaxUs)));
+        return rows.ConvertAll(r => RunPoint.Create(r.Second, r.ActiveVirtualUsers, r.Requests, r.Errors, r.P50Us, r.P95Us, r.P99Us, r.MaxUs));
     }
 
     /// <summary>
@@ -213,6 +204,24 @@ public sealed record RunResponse(
 
 public sealed record RunPage(IReadOnlyList<RunResponse> Items, int Page, int PageSize, int Total);
 
-/// <summary>One second of a run; latencies in ms with 1 decimal (§8.1).</summary>
+/// <summary>One second of a run; latencies in ms with 1 decimal (§8.1). The REST series and the live feed send the same shape.</summary>
 public sealed record RunPoint(
-    int Second, int ActiveVirtualUsers, int Requests, int Errors, double ErrorRatePercent, double P50Ms, double P95Ms, double P99Ms, double MaxMs);
+    int Second, int ActiveVirtualUsers, int Requests, int Errors, double ErrorRatePercent, double P50Ms, double P95Ms, double P99Ms, double MaxMs)
+{
+    public static RunPoint Create(int second, int activeVirtualUsers, int requests, int errors, long p50Us, long p95Us, long p99Us, long maxUs) => new(
+        second,
+        activeVirtualUsers,
+        requests,
+        errors,
+        requests == 0 ? 0 : Math.Round(100.0 * errors / requests, 2),
+        RunsController.Milliseconds(p50Us),
+        RunsController.Milliseconds(p95Us),
+        RunsController.Milliseconds(p99Us),
+        RunsController.Milliseconds(maxUs));
+
+    public static RunPoint From(RunSecond row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return Create(row.Second, row.ActiveVirtualUsers, row.Requests, row.HttpErrors + row.Timeouts + row.ConnectionErrors, row.P50Us, row.P95Us, row.P99Us, row.MaxUs);
+    }
+}

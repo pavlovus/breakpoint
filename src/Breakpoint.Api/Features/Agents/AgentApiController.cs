@@ -31,6 +31,7 @@ public sealed partial class AgentApiController(
     KillSwitch killSwitch,
     AgentPresence presence,
     RunReports reports,
+    RunLiveFeed liveFeed,
     IOptions<SafetyLimits> limits,
     IOptions<AgentsOptions> agentsOptions,
     TimeProvider clock,
@@ -201,6 +202,8 @@ public sealed partial class AgentApiController(
             await transaction.CommitAsync(cancellationToken);
         });
 
+        await liveFeed.PublishSecondsAsync(run.Id, rows, cancellationToken);
+
         return new ContinueResponse(await ShouldContinueAsync(run, cancellationToken));
     }
 
@@ -315,6 +318,8 @@ public sealed partial class AgentApiController(
         var assigned = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter]).AsNoTracking()
             .SingleAsync(r => r.Id == claimed[0], cancellationToken);
         LogAssigned(assigned.Id, agentId);
+        // Raw SQL bypasses the SaveChanges broadcaster (ADR-036).
+        await liveFeed.PublishStatusAsync(assigned, cancellationToken);
         var definition = JsonSerializer.Deserialize<ScenarioDefinition>(assigned.ScenarioSnapshot, ScenariosController.DefinitionJson)!;
         return new AgentJob(assigned.Id, assigned.TargetOrigin, definition, limits.Value);
     }

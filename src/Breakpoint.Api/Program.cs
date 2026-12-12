@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Features.Agents;
+using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
@@ -12,9 +13,11 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
 
-builder.Services.AddDbContext<AppDbContext>(options =>
+builder.Services.AddDbContext<AppDbContext>((services, options) => options
     // Retries cover transient Azure SQL errors, including "database is resuming" on the free serverless tier.
-    options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
+    .UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure())
+    // One singleton for every context: announces run status changes to live viewers (ADR-036).
+    .AddInterceptors(services.GetRequiredService<RunStatusBroadcaster>()));
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
@@ -27,6 +30,9 @@ builder.Services.AddControllers(options =>
     // Enums travel as names ("Verified"), which the SPA and CI scripts can read without a lookup table.
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddProblemDetails();
+// Live run view (FR-07). Enums as names, like the REST API; single instance, so no backplane (ADR-036).
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
@@ -71,6 +77,7 @@ app.MapHealthChecks("/health/live", new() { Predicate = _ => false }).AllowAnony
 app.MapHealthChecks("/health/ready", new() { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 
 app.MapControllers();
+app.MapHub<RunsHub>(RunsHub.Path);
 
 // Unknown /api routes must be a 404, never the SPA's index.html.
 app.MapFallback("/api/{**path}", () => Results.Problem(statusCode: StatusCodes.Status404NotFound));

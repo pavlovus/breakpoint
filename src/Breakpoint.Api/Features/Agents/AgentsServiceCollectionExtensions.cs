@@ -37,6 +37,8 @@ internal static class AgentsServiceCollectionExtensions
         services.AddSingleton<AgentCredentialCache>();
         services.AddScoped<RunStarter>();
         services.AddScoped<RunReports>();
+        services.AddSingleton<RunLiveFeed>();
+        services.AddSingleton<RunStatusBroadcaster>();
         services.AddScoped<RunWatchdog>();
         services.AddHostedService<RunWatchdogService>();
 
