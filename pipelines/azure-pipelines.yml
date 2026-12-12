@@ -83,8 +83,17 @@ stages:
               set -euo pipefail
               dotnet publish src/Breakpoint.Api -c $(buildConfiguration) --no-build -o $(Build.ArtifactStagingDirectory)/api
               dotnet publish src/Slowshop.Api -c $(buildConfiguration) --no-build -o $(Build.ArtifactStagingDirectory)/slowshop
+              dotnet publish src/Breakpoint.Agent -c $(buildConfiguration) --no-build -o $(Build.ArtifactStagingDirectory)/agent
               test -f $(Build.ArtifactStagingDirectory)/api/wwwroot/index.html  # SPA must be inside the API package
             displayName: dotnet publish
+          # Agent: framework-dependent and portable (the VM has dotnet-runtime-10.0, §14.2), as deploy.sh expects
+          # it: a tar.gz with Breakpoint.Agent.dll at the root, plus the VM scripts.
+          - script: |
+              set -euo pipefail
+              mkdir -p $(Build.ArtifactStagingDirectory)/drop/vm
+              tar -czf $(Build.ArtifactStagingDirectory)/drop/agent.tar.gz -C $(Build.ArtifactStagingDirectory)/agent .
+              cp deploy/vm/deploy.sh deploy/vm/rollback.sh $(Build.ArtifactStagingDirectory)/drop/vm/
+            displayName: Package agent
           - task: ArchiveFiles@2
             displayName: Zip API
             inputs:
