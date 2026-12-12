@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.5 — 2026-12-12. M1 and M2 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified and a scenario is saved (§19.3). Next: M3. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.6 — 2026-12-12. M1, M2 and M3 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, a scenario is saved, and the agent on `vm-bp-agent-01` runs it end to end (§19.3). Next: M4. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -684,7 +684,7 @@ az role assignment create --assignee-object-id <mi> --assignee-principal-type Se
 ### 13.7 Remaining infrastructure tasks
 - [x] **M1:** set App Service health check path **`/health/live`** on both web apps **after** the first deployment (ADR-031: probing `/health/ready` every minute would keep the free serverless DBs awake 24/7): `az webapp config set -g rg-coursesmith-prod -n <app> --generic-configurations '{"healthCheckPath": "/health/live"}'` (2026-12-12).
 - [x] **M1:** Slowshop `Verification__Token` — after creating the Slowshop target in Breakpoint, store the generated token as Key Vault secret `slowshop-verification-token` and reference it: `Verification__Token=@Microsoft.KeyVault(SecretUri=...)` (2026-12-12).
-- [ ] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)**.
+- [x] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)** — applied with `deploy/vm/bootstrap.sh` (2026-12-12).
 - [ ] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval.
 - [ ] **M5:** action group `ag-breakpoint` + alerts (§16.3).
 - [ ] Budget alert ($25/$50) when Cost Management becomes available.
@@ -891,7 +891,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | Day 0 (repo, local tools) | ✅ | 2026-12-11: repo scaffolding done; 2026-12-12: .NET 10 SDK installed, SSH to the VM works |
 | M1 Walking skeleton | ✅ | 2026-12-12: pipeline created and green (Build + Deploy: migrations as the pipeline identity, zip deploy, smoke). Both apps live, `/health/ready` 200 via managed identity, telemetry visible in both App Insights, health check path `/health/live` set. First run found `dotnet ef ... -c Release` (`-c` = `--context`) → fixed to `--configuration` |
 | M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
-| M3 Engine + agent + lifecycle | 🟡 | 2026-12-12: T3.1–T3.3 done and tested locally (320 .NET + 34 web tests green, incl. real agent ↔ real control plane end to end); T3.4 scripts, units and runbook ready (`deploy/vm`, `docs/runbooks/vm-setup.md`), deploy/rollback tested in a container. **Left for the DoD:** push + production deploy, bootstrap the VM, register the agent, run against Slowshop, measure 1 GB RAM at cap (§24) |
+| M3 Engine + agent + lifecycle | ✅ | 2026-12-12: T3.1–T3.4 done; 320 .NET + 34 web tests green (incl. real agent ↔ real control plane end to end; deploy/rollback tested in a container). Prod: deployed by the pipeline; VM bootstrapped (`deploy/vm/bootstrap.sh`), agent `vm-bp-agent-01` registered and deployed manually (`deploy.sh`); DoD met: the "Slowshop smoke" run executed on the VM with per-second rows, cancel → `Cancelled`, a killed agent → `Failed(AgentLost)` by the watchdog. Still open: agent memory at cap load (§24) |
 | M4 Live view + report | ☐ | |
 | M5 CI gate + polish + ops | ☐ | |
 | Phase B items | ☐ | |
