@@ -46,8 +46,7 @@ internal sealed class PreparedStep
 
     public TimeSpan ThinkTime { get; }
 
-    public bool IsExpected(int statusCode) =>
-        ExpectedStatus is { } expected ? statusCode == expected : statusCode is >= 200 and < 400;
+    public bool IsExpected(int statusCode) => StatusExpectation.IsExpected(ExpectedStatus, statusCode);
 
     public HttpRequestMessage CreateRequest()
     {
