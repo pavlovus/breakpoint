@@ -1,3 +1,5 @@
+using Breakpoint.Engine.Analysis;
+
 namespace Breakpoint.Api.Data.Entities;
 
 /// <summary>
@@ -86,14 +88,6 @@ public enum RunTrigger
 {
     Manual,
     CI,
-}
-
-/// <summary>Mirrors <c>Breakpoint.Engine.Analysis.RunVerdict</c>, which decides it.</summary>
-public enum RunVerdict
-{
-    Passed,
-    Failed,
-    Inconclusive,
 }
 
 public enum RunFailureReason

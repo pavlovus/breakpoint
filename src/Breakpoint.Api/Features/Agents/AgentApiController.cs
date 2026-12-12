@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Features.Reports;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Features.Scenarios;
 using Breakpoint.Api.Infrastructure;
@@ -29,6 +30,7 @@ public sealed partial class AgentApiController(
     RunSignals signals,
     KillSwitch killSwitch,
     AgentPresence presence,
+    RunReports reports,
     IOptions<SafetyLimits> limits,
     IOptions<AgentsOptions> agentsOptions,
     TimeProvider clock,
@@ -141,7 +143,8 @@ public sealed partial class AgentApiController(
 
     /// <summary>
     /// FR-06 AC6 / §10: idempotent upsert of the batch's seconds (a retry rewrites identical rows), then the
-    /// answer carries the cancel signal. Late data for an already ended run is still stored.
+    /// answer carries the cancel signal. Late data for an already ended run is still stored, and drops the run's
+    /// summary, which the next read computes again from all rows (ADR-035).
     /// </summary>
     [HttpPost("runs/{id:guid}/metrics")]
     [RequestSizeLimit(MaxMetricsBytes)]
@@ -183,6 +186,10 @@ public sealed partial class AgentApiController(
                 .ExecuteDeleteAsync(cancellationToken);
             db.RunSeconds.AddRange(rows);
             await db.SaveChangesAsync(cancellationToken);
+            // Unconditional (a PK lookup): the run may have ended since it was read above.
+            await db.RunSummaries.IgnoreQueryFilters([AppDbContext.OwnerFilter])
+                .Where(s => s.RunId == run.Id)
+                .ExecuteDeleteAsync(cancellationToken);
             if (run.Status == RunStatus.Running)
             {
                 // Bypasses the rowversion on purpose: "alive" must not lose against a concurrent cancel.
@@ -197,7 +204,11 @@ public sealed partial class AgentApiController(
         return new ContinueResponse(await ShouldContinueAsync(run, cancellationToken));
     }
 
-    /// <summary>The agent's final word. Idempotent: a run that already ended (watchdog, cancel) stays as it is.</summary>
+    /// <summary>
+    /// The agent's final word. Idempotent: a run that already ended (watchdog, cancel) stays as it is. Every metrics
+    /// batch was delivered before this call, so the summary is computed here, in the same transaction as the end
+    /// (FR-08 AC1), and a completed run gets its verdict from it.
+    /// </summary>
     [HttpPost("runs/{id:guid}/finished")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -225,13 +236,21 @@ public sealed partial class AgentApiController(
                 AuditLog.Add(db, now, null, "run.end", nameof(Run), run.Id, new { status, reason, agentId = AgentId });
             }
 
+            var (_, verdict) = await reports.StageSummaryAsync(run, cancellationToken);
+            if (run.Status == RunStatus.Completed)
+            {
+                run.Verdict = verdict;
+            }
+
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
                 return NoContent();
             }
-            catch (DbUpdateConcurrencyException) when (attempt < 3)
+            catch (DbUpdateException) when (attempt < 3)
             {
+                // A concurrent change of the run (rowversion), or a report read that stored the summary first
+                // (duplicate key): start over with fresh data.
                 db.ChangeTracker.Clear();
             }
         }

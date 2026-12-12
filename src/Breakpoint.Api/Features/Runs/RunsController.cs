@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Infrastructure;
+using Breakpoint.Engine.Analysis;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -184,7 +185,8 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
         run.PeakVirtualUsers,
         run.FailureReason,
         run.Error,
-        run.AgentSaturated);
+        run.AgentSaturated,
+        run.Verdict);
 }
 
 public sealed record StartRunRequest([MaxLength(100)] string? Label);
@@ -206,7 +208,8 @@ public sealed record RunResponse(
     int PeakVirtualUsers,
     RunFailureReason? FailureReason,
     string? Error,
-    bool AgentSaturated);
+    bool AgentSaturated,
+    RunVerdict? Verdict);
 
 public sealed record RunPage(IReadOnlyList<RunResponse> Items, int Page, int PageSize, int Total);
 

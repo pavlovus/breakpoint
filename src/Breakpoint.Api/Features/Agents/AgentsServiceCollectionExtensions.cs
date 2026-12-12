@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
+using Breakpoint.Api.Features.Reports;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts.Agents;
@@ -35,6 +36,7 @@ internal static class AgentsServiceCollectionExtensions
         services.AddSingleton<AgentPresence>();
         services.AddSingleton<AgentCredentialCache>();
         services.AddScoped<RunStarter>();
+        services.AddScoped<RunReports>();
         services.AddScoped<RunWatchdog>();
         services.AddHostedService<RunWatchdogService>();
 
