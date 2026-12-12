@@ -8,6 +8,7 @@
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Breakpoint.Agent\Breakpoint.Agent.csproj" />
     <ProjectReference Include="..\..\src\Breakpoint.Engine\Breakpoint.Engine.csproj" />
   </ItemGroup>
 </Project>
