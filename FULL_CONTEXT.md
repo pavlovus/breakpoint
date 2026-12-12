@@ -372,7 +372,9 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 /pipelines
   azure-pipelines.yml  templates/perf-gate.yml
 /deploy/vm
-  cloud-init.yaml  breakpoint-agent.service  99-breakpoint.conf (sysctl)  limits.conf  deploy.sh  rollback.sh
+  cloud-init.yaml  bootstrap.sh  breakpoint-agent.service  breakpoint-agent-guard.service  egress-guard.nft
+  99-breakpoint-sysctl.conf  10-breakpoint-sshd.conf  99-breakpoint-journald.conf  deploy.sh  rollback.sh  test-deploy.sh
+  (no limits.conf: PAM limits don't apply to systemd services; LimitNOFILE is in the unit)
 /scripts
   perf-gate.sh  sql/grant-managed-identity.sql
 /infra                            # Bicep mirroring the real resources (after M5, ADR-018)
@@ -698,16 +700,16 @@ The VM is the **load generator**. Linux work here is real: a long-running networ
 ### 14.2 Setup (scripted in `deploy/vm/cloud-init.yaml` + `docs/runbooks/vm-setup.md`)
 1. Ubuntu 24.04 LTS; SSH keys only (`PasswordAuthentication no`, `PermitRootLogin no`); NSG + `ufw default deny incoming; ufw allow from <my-ip> to any port 22; ufw enable`.
 2. `unattended-upgrades` (security), `fail2ban` (sshd), timezone UTC, `chrony` time sync (timestamps matter).
-3. .NET 10 runtime (check: Ubuntu feed vs Microsoft feed for 24.04 — §24).
+3. .NET 10 runtime: **`dotnet-runtime-10.0` from Ubuntu's own archive** (`noble-updates`/`noble-security`, verified 2026-12-12: 10.0.15) — no extra feed, patched by `unattended-upgrades` with the OS. Base runtime only: the agent is a worker, not a web app. The agent ships framework-dependent and portable (no RID), so a build on the arm64 laptop runs on the x64 VM.
 4. Service user `bpagent` (no shell, no sudo). Layout:
    ```
    /opt/breakpoint-agent/releases/<buildId>/
    /opt/breakpoint-agent/current -> releases/<buildId>     # atomic symlink switch
    /etc/breakpoint-agent/agent.env                         # root:bpagent 0640 — Agent__ControlPlaneUrl, Agent__Id, Agent__Secret
    ```
-5. systemd unit `breakpoint-agent.service`: `ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll`, `User=bpagent`, `EnvironmentFile=...`, `Restart=always`, `RestartSec=5`, **`LimitNOFILE=65535`**, hardening `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `CapabilityBoundingSet=` (empty), `Type=notify` with `UseSystemd()`.
-6. **Network tuning** (`/etc/sysctl.d/99-breakpoint.conf`): `net.ipv4.ip_local_port_range = 10240 65535`, `net.ipv4.tcp_tw_reuse = 1`, `net.core.somaxconn = 4096`. Each change explained in `docs/runbooks/vm-setup.md` (why ephemeral ports and TIME_WAIT matter for a load generator).
-7. **Defense in depth for IMDS:** `iptables`/`nftables` rule dropping outbound traffic from uid `bpagent` to `169.254.169.254` and `168.63.129.16` (the app-level guard is the primary control; this is the second layer).
+5. systemd unit `breakpoint-agent.service`: `ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll`, `User=bpagent`, `EnvironmentFile=...`, `Restart=always`, `RestartSec=5`, **`LimitNOFILE=65535`**, hardening `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `CapabilityBoundingSet=` (empty), `Type=notify` with `UseSystemd()`; `TimeoutStopSec=60` (> the agent's 45 s shutdown that delivers a running test's last metrics); `RuntimeDirectory=breakpoint-agent` holds the state file (`Agent__StateFilePath=/run/breakpoint-agent/state`).
+6. **Network tuning** (`/etc/sysctl.d/99-breakpoint.conf`): `net.ipv4.ip_local_port_range = 10240 65535`, `net.ipv4.tcp_tw_reuse = 1`, `net.core.somaxconn = 4096` (+ `vm.swappiness = 10`). Each change explained in `docs/runbooks/vm-setup.md` (why ephemeral ports and TIME_WAIT matter for a load generator).
+7. **Defense in depth for IMDS:** `nftables` rule dropping outbound traffic from uid `bpagent` to `169.254.169.254` and `168.63.129.16` (the app-level guard is the primary control; this is the second layer). In its own table `inet breakpoint_agent_guard`, loaded by `breakpoint-agent-guard.service` which the agent unit `Requires=` (ufw's rules and this one never touch each other).
 8. Swap 2 GB (memory safety for builds/spikes).
 9. Logs: `journalctl -u breakpoint-agent -f`; journald size limits; (SHOULD) OTel exporter to App Insights with role `breakpoint-agent`.
 
@@ -1045,7 +1047,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 
 - [ ] Is 1 GB RAM (`B2ats_v2`) enough for the agent at cap load? Measure in M3; resize if not (ADR-028).
 - [x] `HdrHistogram` NuGet: maintained? → **No** (last NuGet release 2017) → own histogram (ADR-033).
-- [ ] .NET 10 runtime installation on Ubuntu 24.04 (Ubuntu feed vs Microsoft feed).
+- [x] .NET 10 runtime installation on Ubuntu 24.04 (Ubuntu feed vs Microsoft feed) → **Ubuntu archive** has `dotnet-runtime-10.0` (§14.2 item 3).
 - [ ] App Service B1: WebSockets + Always On available (expected yes) — verify SignalR works through it.
 - [ ] Azure DevOps Environment VM resource with a personal MSA-based org — registration script works on Ubuntu 24.04?
 - [x] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? → **Yes** (2026-12-12): the web apps reach SQL with their managed identities, and the migration bundles in `AzureCLI@2` with the service connection's federated credential.
