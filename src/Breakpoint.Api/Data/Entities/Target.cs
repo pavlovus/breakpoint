@@ -27,6 +27,12 @@ public sealed class Target
     /// <summary>Human-readable reason of the last failed attempt, shown in the UI (FR-03 AC7).</summary>
     public string? LastVerificationError { get; set; }
 
+    /// <summary>
+    /// ARM id of the target's own App Insights component (F-14). An id, not a URL: the server builds the
+    /// portal link itself, so a report can never carry a link the user typed (ADR-040).
+    /// </summary>
+    public string? AppInsightsResourceId { get; set; }
+
     public required DateTimeOffset CreatedAt { get; init; }
 }
 

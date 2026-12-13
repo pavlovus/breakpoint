@@ -106,6 +106,30 @@ public sealed class TargetsController(
         return ToResponse(target);
     }
 
+    /// <summary>Sets or clears (null/blank) the target's App Insights component (F-14).</summary>
+    [HttpPut("api/targets/{id:guid}/app-insights")]
+    [ProducesResponseType<TargetResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TargetResponse>> SetAppInsights(Guid id, SetAppInsightsRequest request, CancellationToken cancellationToken)
+    {
+        var target = await db.Targets.SingleOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (target is null)
+        {
+            return NotFound();
+        }
+
+        if (!AppInsights.TryParseResourceId(request.ResourceId, out var resourceId, out var error))
+        {
+            ModelState.AddModelError("resourceId", error);
+            return ValidationProblem(ModelState);
+        }
+
+        target.AppInsightsResourceId = resourceId;
+        await db.SaveChangesAsync(cancellationToken);
+        return ToResponse(target);
+    }
+
     [HttpDelete("api/targets/{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -139,11 +163,14 @@ public sealed class TargetsController(
             target.VerificationExpiresAt,
             target.LastVerificationAttemptAt,
             target.LastVerificationError,
-            new VerificationInstructions(target.Origin + TargetVerifier.FilePath, target.VerificationToken));
+            new VerificationInstructions(target.Origin + TargetVerifier.FilePath, target.VerificationToken),
+            target.AppInsightsResourceId);
     }
 }
 
 public sealed record CreateTargetRequest([Required, MaxLength(300)] string Origin);
+
+public sealed record SetAppInsightsRequest([MaxLength(AppInsights.MaxResourceIdLength)] string? ResourceId);
 
 public enum TargetStatus
 {
@@ -164,4 +191,5 @@ public sealed record TargetResponse(
     DateTimeOffset? VerificationExpiresAt,
     DateTimeOffset? LastVerificationAttemptAt,
     string? LastVerificationError,
-    VerificationInstructions Verification);
+    VerificationInstructions Verification,
+    string? AppInsightsResourceId);
