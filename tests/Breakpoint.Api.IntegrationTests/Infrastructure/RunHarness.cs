@@ -11,6 +11,7 @@ using Breakpoint.Engine.Metrics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Breakpoint.Api.IntegrationTests.Infrastructure;
 
@@ -39,6 +40,9 @@ public sealed class RunHarness : IAsyncDisposable
     public FakeTargetServer Site { get; }
 
     public TestClock Clock { get; }
+
+    /// <summary>Every log entry of the API, with its structured values.</summary>
+    public CapturingLoggerProvider Logs { get; private init; } = null!;
 
     private string _verificationFile = string.Empty;
 
@@ -70,8 +74,13 @@ public sealed class RunHarness : IAsyncDisposable
             all[key] = value;
         }
 
-        var factory = new ApiFactory(connectionString, all, services => services.AddSingleton<TimeProvider>(clock));
-        var harness = new RunHarness(factory, site, clock);
+        var logs = new CapturingLoggerProvider();
+        var factory = new ApiFactory(connectionString, all, services =>
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var harness = new RunHarness(factory, site, clock) { Logs = logs };
         (harness.User, harness.UserAccount) = await factory.LoginAsNewUserAsync();
         (harness.Admin, _) = await factory.LoginAsNewUserAsync(Roles.Admin);
 

@@ -7,6 +7,7 @@ using System.Text.Json;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Breakpoint.Contracts.Agents;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Breakpoint.Api.IntegrationTests;
 
@@ -352,6 +353,10 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
 
         Assert.Equal(second.Id, job?.RunId);
         Assert.Equal(("Failed", "AgentLost"), (lost.Status, lost.FailureReason));
+        // The AgentLost alert (§16.3, docs/kql/agent-lost.kql) reads this Reason, like the watchdog's.
+        var log = Assert.Single(h.Logs.Entries, e => e.Values.TryGetValue("RunId", out var id) && Equals(id, first.Id) && e.Level == LogLevel.Warning);
+        Assert.Equal("AgentLost", log.Values["Reason"]?.ToString());
+        Assert.Equal(agent.Id, log.Values["AgentId"]);
     }
 
     [Fact]
