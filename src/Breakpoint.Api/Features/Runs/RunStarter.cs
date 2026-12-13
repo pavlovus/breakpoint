@@ -26,7 +26,7 @@ public sealed partial class RunStarter(
     TimeProvider clock,
     ILogger<RunStarter> logger)
 {
-    public async Task<RunStartResult> StartAsync(Guid scenarioId, RunStartCaller caller, string? label, CancellationToken cancellationToken)
+    public async Task<RunStartResult> StartAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var userId = caller.UserId;
@@ -117,8 +117,8 @@ public sealed partial class RunStarter(
     private partial void LogRunQueued(Guid runId, Guid userId, int virtualUsers, int durationSeconds);
 }
 
-/// <summary>Who starts a run: a user in the UI, or a CI token acting for the project's owner (ADR-037).</summary>
-public sealed record RunStartCaller(Guid UserId, RunTrigger Trigger, Guid? ProjectId = null, Guid? CiTokenId = null);
+/// <summary>Who starts or cancels a run: a user in the UI, or a CI token acting for the project's owner (ADR-037).</summary>
+public sealed record RunCaller(Guid UserId, RunTrigger Trigger, Guid? ProjectId = null, Guid? CiTokenId = null);
 
 public sealed record RunStartResult(Run? Run, int StatusCode, string? Title, IDictionary<string, string[]>? Errors)
 {

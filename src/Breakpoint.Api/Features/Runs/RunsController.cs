@@ -4,7 +4,6 @@ using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Scenarios;
-using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Analysis;
 using Microsoft.AspNetCore.Mvc;
@@ -15,7 +14,7 @@ namespace Breakpoint.Api.Features.Runs;
 
 /// <summary>Start, list, read, chart and cancel runs (FR-05). Everything goes through the owner filter.</summary>
 [ApiController]
-public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProvider clock) : ControllerBase
+public sealed class RunsController(AppDbContext db, RunStarter starter) : ControllerBase
 {
     public const string StartRateLimitPolicy = "run-start";
     public const int MaxPageSize = 100;
@@ -30,7 +29,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
     public async Task<ActionResult<RunResponse>> Start(Guid scenarioId, StartRunRequest? request, CancellationToken cancellationToken)
     {
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var result = await starter.StartAsync(scenarioId, new RunStartCaller(userId, RunTrigger.Manual), request?.Label, cancellationToken);
+        var result = await starter.StartAsync(scenarioId, new RunCaller(userId, RunTrigger.Manual), request?.Label, cancellationToken);
         if (result.Errors is { } errors)
         {
             foreach (var (key, messages) in errors)
@@ -124,53 +123,16 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
         return rows.ConvertAll(r => RunPoint.Create(r.Second, r.ActiveVirtualUsers, r.Requests, r.Errors, r.P50Us, r.P95Us, r.P99Us, r.MaxUs));
     }
 
-    /// <summary>
-    /// FR-05 AC4. A queued run is cancelled at once; an assigned or running one gets <c>CancelRequested</c>,
-    /// which the agent reads in the answer to its next metrics post (≤ 2 s) and stops.
-    /// </summary>
+    /// <summary>FR-05 AC4: see <see cref="RunCanceller"/>.</summary>
     [HttpPost("api/runs/{id:guid}/cancel")]
     [ProducesResponseType<RunResponse>(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<RunResponse>> Cancel(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<RunResponse>> Cancel(Guid id, [FromServices] RunCanceller canceller, CancellationToken cancellationToken)
     {
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        for (var attempt = 0; ; attempt++)
-        {
-            var run = await db.Runs.SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
-            if (run is null)
-            {
-                return NotFound();
-            }
-
-            if (RunStateMachine.IsTerminal(run.Status))
-            {
-                return Problem(statusCode: StatusCodes.Status409Conflict, title: $"The run already ended ({run.Status}).");
-            }
-
-            var now = clock.GetUtcNow();
-            var previous = run.Status;
-            if (run.Status == RunStatus.Queued)
-            {
-                RunStateMachine.Transition(run, RunStatus.Cancelled, now);
-            }
-            else
-            {
-                run.CancelRequested = true;
-            }
-
-            AuditLog.Add(db, now, userId, "run.cancel", nameof(Run), run.Id, new { previousStatus = previous });
-            try
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return Accepted(ToResponse(run));
-            }
-            catch (DbUpdateConcurrencyException) when (attempt < 3)
-            {
-                // The agent or the watchdog changed the run meanwhile: start over with fresh data.
-                db.ChangeTracker.Clear();
-            }
-        }
+        var result = await canceller.CancelAsync(id, new RunCaller(userId, RunTrigger.Manual), cancellationToken);
+        return result.Run is { } run ? Accepted(ToResponse(run)) : Problem(statusCode: result.StatusCode, title: result.Title);
     }
 
     internal static double Milliseconds(long microseconds) => Math.Round(microseconds / 1000.0, 1);

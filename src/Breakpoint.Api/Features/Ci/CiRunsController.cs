@@ -26,6 +26,13 @@ public sealed class CiRunsController(AppDbContext db, RunStarter starter, RunRep
 {
     private Guid ProjectId => Guid.Parse(User.FindFirstValue(CiTokenAuthenticationHandler.ProjectClaim)!);
 
+    /// <summary>The project's owner, narrowed to the token's project; the token id goes into the audit trail.</summary>
+    private RunCaller Caller => new(
+        Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+        RunTrigger.CI,
+        ProjectId,
+        Guid.Parse(User.FindFirstValue(CiTokenAuthenticationHandler.TokenClaim)!));
+
     [HttpPost]
     [ProducesResponseType<CiRunResponse>(StatusCodes.Status202Accepted)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -35,12 +42,7 @@ public sealed class CiRunsController(AppDbContext db, RunStarter starter, RunRep
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<CiRunResponse>> Start(StartCiRunRequest request, CancellationToken cancellationToken)
     {
-        var caller = new RunStartCaller(
-            Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
-            RunTrigger.CI,
-            ProjectId,
-            Guid.Parse(User.FindFirstValue(CiTokenAuthenticationHandler.TokenClaim)!));
-        var result = await starter.StartAsync(request.ScenarioId!.Value, caller, request.Label, cancellationToken);
+        var result = await starter.StartAsync(request.ScenarioId!.Value, Caller, request.Label, cancellationToken);
         if (result.Errors is { } errors)
         {
             foreach (var (key, messages) in errors)
@@ -88,6 +90,21 @@ public sealed class CiRunsController(AppDbContext db, RunStarter starter, RunRep
         }
 
         return ToResponse(run, summary);
+    }
+
+    /// <summary>
+    /// The script's way out (FR-10 AC3): when it times out or the pipeline is cancelled, the run must not go on
+    /// (or start later) without anyone watching it.
+    /// </summary>
+    [HttpPost("{id:guid}/cancel")]
+    [ProducesResponseType<CiRunResponse>(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<CiRunResponse>> Cancel(Guid id, [FromServices] RunCanceller canceller, CancellationToken cancellationToken)
+    {
+        var result = await canceller.CancelAsync(id, Caller, cancellationToken);
+        return result.Run is { } run ? Accepted(ToResponse(run, null)) : Problem(statusCode: result.StatusCode, title: result.Title);
     }
 
     private CiRunResponse ToResponse(Run run, CiRunSummary? summary)
