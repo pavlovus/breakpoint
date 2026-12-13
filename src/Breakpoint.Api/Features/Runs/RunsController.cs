@@ -155,7 +155,8 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
         run.FailureReason,
         run.Error,
         run.AgentSaturated,
-        run.Verdict);
+        run.Verdict,
+        run.IsBaseline);
 }
 
 public sealed record StartRunRequest([MaxLength(100)] string? Label);
@@ -178,7 +179,8 @@ public sealed record RunResponse(
     RunFailureReason? FailureReason,
     string? Error,
     bool AgentSaturated,
-    RunVerdict? Verdict);
+    RunVerdict? Verdict,
+    bool IsBaseline);
 
 public sealed record RunPage(IReadOnlyList<RunResponse> Items, int Page, int PageSize, int Total);
 
