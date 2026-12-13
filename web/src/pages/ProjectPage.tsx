@@ -190,6 +190,7 @@ function RunsTab({ projectId }: { projectId: string }) {
                     <th scope="row" className="px-5 py-2 text-left font-normal">
                       <Link to={`/runs/${run.id}`} className="font-medium text-slate-900 underline-offset-2 hover:underline">{run.scenarioName}</Link>
                       {run.trigger === 'CI' ? <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">CI</span> : null}
+                      {run.isBaseline ? <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-xs text-indigo-800">Baseline</span> : null}
                     </th>
                     <td className="px-3 py-2"><RunStatusBadge status={run.status} /></td>
                     <td className="px-3 py-2"><VerdictBadge verdict={run.verdict} /></td>

@@ -35,7 +35,7 @@ const baseRun: Run = {
   id: 'r1', projectId: 'p1', scenarioId: 's1', scenarioName: 'Slowshop smoke', targetOrigin: 'https://shop.example.com',
   status: 'Running', cancelRequested: false, trigger: 'Manual', label: 'abc123', queuedAt: '2026-12-13T10:00:00Z',
   startedAt: '2026-12-13T10:00:01Z', endedAt: null, plannedDurationSeconds: 120, peakVirtualUsers: 60,
-  failureReason: null, error: null, agentSaturated: false, verdict: null,
+  failureReason: null, error: null, agentSaturated: false, verdict: null, isBaseline: false,
 }
 
 const scenario: ScenarioDefinition = {

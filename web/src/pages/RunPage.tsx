@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useCancelRun, useRun, useRunReport, useRunScenario, useRunSeries } from '../api/hooks'
+import { useBaseline, useCancelRun, useMarkBaseline, useRun, useRunReport, useRunScenario, useRunSeries } from '../api/hooks'
 import type { Run, RunReport, ScenarioDefinition, StepPoint } from '../api/types'
-import { errorMessage, formatCount, formatMs, formatPercent } from '../components/format'
+import { errorMessage, formatCount, formatDateTime, formatMs, formatPercent } from '../components/format'
 import { Alert, Button, Card, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
 import { RunCharts } from '../runs/RunCharts'
 import { elapsedSeconds, endReason, isActive } from '../runs/status'
@@ -34,6 +34,7 @@ function RunView({ run }: { run: Run }) {
   return (
     <>
       <RunHeader run={run} />
+      {!active ? <BaselineBar run={run} /> : null}
       {run.status === 'Queued' ? <Alert tone="info">Waiting for a load agent to pick up the run…</Alert> : null}
       {run.status === 'Assigned' ? <Alert tone="info">The load agent is starting the run…</Alert> : null}
 
@@ -111,6 +112,33 @@ function RunHeader({ run }: { run: Run }) {
         {reason ? <p className="mt-1 text-sm text-slate-600">{reason}</p> : null}
       </div>
       {active ? <StopButton run={run} /> : null}
+    </div>
+  )
+}
+
+/** FR-09: mark a completed run as its scenario's baseline, or open the comparison with the current one. */
+function BaselineBar({ run }: { run: Run }) {
+  const hasScenario = run.scenarioId !== null
+  const baseline = useBaseline(run.id, hasScenario)
+  const mark = useMarkBaseline(run.id)
+  if (!hasScenario) return null
+  const other = baseline.data && baseline.data.id !== run.id ? baseline.data : null
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        {run.isBaseline ? (
+          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800">Baseline of this scenario</span>
+        ) : run.status === 'Completed' ? (
+          <Button variant="secondary" disabled={mark.isPending} onClick={() => mark.mutate()}>Mark as baseline</Button>
+        ) : null}
+        {other ? (
+          <Link to={`/runs/${other.id}/compare/${run.id}`} className="font-medium text-orange-700 underline-offset-2 hover:underline">
+            Compare with the baseline ({formatDateTime(other.queuedAt)}{other.label ? `, ${other.label}` : ''})
+          </Link>
+        ) : null}
+      </div>
+      {mark.isError ? <Alert>{errorMessage(mark.error)}</Alert> : null}
     </div>
   )
 }

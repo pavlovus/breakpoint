@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiFetch, deleteJson, postJson, putJson } from './client'
+import { ApiError, apiFetch, deleteJson, postJson, putJson } from './client'
 import { mergePoints } from '../runs/live'
 import { isActive } from '../runs/status'
-import type { CiToken, CiTokenCreated, Project, Run, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
+import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
 
 /** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
 export const ACTIVE_RUN_POLL_MS = 5000
@@ -24,6 +24,8 @@ export const keys = {
   runSeries: (id: string) => ['runs', id, 'series'] as const,
   runReport: (id: string) => ['runs', id, 'report'] as const,
   ciTokens: (projectId: string) => ['projects', projectId, 'ci-tokens'] as const,
+  runBaseline: (id: string) => ['runs', id, 'baseline'] as const,
+  comparison: (baselineId: string, currentId: string) => ['comparisons', baselineId, currentId] as const,
 }
 
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: () => apiFetch<Project[]>('/api/projects') })
@@ -202,3 +204,40 @@ export function useRevokeCiToken(projectId: string) {
     onSuccess: () => client.invalidateQueries({ queryKey: keys.ciTokens(projectId) }),
   })
 }
+
+/** The baseline of the run's scenario, or null when it has none (404). */
+export const useBaseline = (runId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.runBaseline(runId),
+    queryFn: async () => {
+      try {
+        return await apiFetch<Run>(`/api/runs/${runId}/baseline`)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+    enabled,
+  })
+
+export function useMarkBaseline(runId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => postJson<Run>(`/api/runs/${runId}/baseline`),
+    onSuccess: (run) => {
+      client.setQueryData(keys.run(run.id), run)
+      // The previous baseline lost its mark, and every run of the scenario now has a new baseline.
+      return Promise.all([
+        client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'runs' && q.queryKey[2] === 'baseline' }),
+        client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'runs' && q.queryKey.length === 2 && q.queryKey[1] !== run.id }),
+        client.invalidateQueries({ queryKey: keys.projectRuns(run.projectId) }),
+      ])
+    },
+  })
+}
+
+export const useComparison = (baselineId: string, currentId: string) =>
+  useQuery({
+    queryKey: keys.comparison(baselineId, currentId),
+    queryFn: () => apiFetch<RunComparison>(`/api/runs/${baselineId}/compare/${currentId}`),
+  })

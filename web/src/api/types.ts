@@ -96,6 +96,8 @@ export interface Run {
   error: string | null
   agentSaturated: boolean
   verdict: RunVerdict | null
+  /** The reference its scenario's later runs are compared with (FR-09). */
+  isBaseline: boolean
 }
 
 export interface RunPage {
@@ -208,4 +210,46 @@ export interface CiToken {
 export interface CiTokenCreated {
   ciToken: CiToken
   token: string
+}
+
+export type ComparedMetric = 'P50Ms' | 'P95Ms' | 'P99Ms' | 'RequestsPerSecond' | 'ErrorRatePercent'
+
+/** One metric, baseline vs compared run; `changePercent` is null when the baseline value is 0. */
+export interface MetricChange {
+  metric: ComparedMetric
+  baseline: number
+  current: number
+  changePercent: number | null
+  regression: boolean
+  improvement: boolean
+}
+
+export interface StepChange {
+  name: string
+  inBaseline: boolean
+  inCurrent: boolean
+  changes: MetricChange[] | null
+}
+
+export interface ComparedRun {
+  id: string
+  scenarioName: string
+  label: string | null
+  queuedAt: string
+  status: RunStatus
+  verdict: RunVerdict | null
+  isBaseline: boolean
+  peakVirtualUsers: number
+  requests: number
+  sentence: string
+}
+
+/** GET /api/runs/{baseline}/compare/{current} (FR-09 AC2). */
+export interface RunComparison {
+  baseline: ComparedRun
+  current: ComparedRun
+  sameScenario: boolean
+  hasRegression: boolean
+  overall: MetricChange[]
+  steps: StepChange[]
 }
