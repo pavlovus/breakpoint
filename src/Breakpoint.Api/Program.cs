@@ -3,6 +3,7 @@ using Breakpoint.Api.Data;
 using Breakpoint.Api.Features.Agents;
 using Breakpoint.Api.Features.Ci;
 using Breakpoint.Api.Features.Runs;
+using Breakpoint.Api.Features.Sharing;
 using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
@@ -44,6 +45,7 @@ builder.Services.AddPlatformAuth(builder.Configuration);
 builder.Services.AddTargets(builder.Configuration, builder.Environment);
 builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.AddCi();
+builder.Services.AddSharing();
 builder.Services.Configure<SafetyLimits>(builder.Configuration.GetSection(SafetyLimits.Section));
 
 var app = builder.Build();

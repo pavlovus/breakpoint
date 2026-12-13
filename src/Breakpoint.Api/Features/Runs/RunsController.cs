@@ -104,8 +104,17 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
             return NotFound();
         }
 
-        var rows = await db.RunSeconds.AsNoTracking()
-            .Where(s => s.RunId == id && s.StepIndex == stepIndex)
+        return await LoadSeriesAsync(db.RunSeconds, id, stepIndex, cancellationToken);
+    }
+
+    /// <summary>
+    /// The chart points of one run. The caller picks the source: the owner-filtered set, or (shared report) the
+    /// unfiltered one after it resolved the run from a share token.
+    /// </summary>
+    internal static async Task<List<RunPoint>> LoadSeriesAsync(IQueryable<RunSecond> seconds, Guid runId, int stepIndex, CancellationToken cancellationToken)
+    {
+        var rows = await seconds.AsNoTracking()
+            .Where(s => s.RunId == runId && s.StepIndex == stepIndex)
             .OrderBy(s => s.Second)
             .Select(s => new
             {
