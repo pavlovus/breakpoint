@@ -241,6 +241,37 @@ describe('RunPage', () => {
     expect(link.getAttribute('rel')).toContain('noopener')
   })
 
+  it('creates a share link, shows it once and revokes it after asking', async () => {
+    const ended = { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Passed' }
+    const url = 'https://breakpoint.example/r/bps_' + 'x'.repeat(43)
+    const fetch = stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: ended },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: { ...report, verdict: 'Passed' } },
+      'GET /api/runs/r1/share': { status: 404 },
+      'POST /api/runs/r1/share': { status: 201, body: { token: 'bps_x', url, createdAt: '2026-12-13T10:05:00Z' } },
+      'DELETE /api/runs/r1/share': { status: 204 },
+    })
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+
+    renderAt('/runs/r1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create share link' }))
+
+    expect(await screen.findByText(url)).toBeTruthy()
+    expect(screen.getByText(/shown only once/)).toBeTruthy()
+    expect(confirm).not.toHaveBeenCalled() // nothing to replace yet
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke link' }))
+
+    expect(await screen.findByText('Not shared.')).toBeTruthy()
+    expect(screen.queryByText(url)).toBeNull()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls.some(([u, init]) => u === '/api/runs/r1/share' && init?.method === 'DELETE')).toBe(true)
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,

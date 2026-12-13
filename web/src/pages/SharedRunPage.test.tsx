@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RunReport, SharedRun } from '../api/types'
+import { routes } from '../routes'
+import { stubFetch } from '../test/fetchStub'
+
+const token = 'bps_' + 'A'.repeat(43)
+
+const stats = {
+  requests: 1000, successes: 1000, httpErrors: 0, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, errors: 0, errorRatePercent: 0,
+  seconds: 60, averageRequestsPerSecond: 16.7, maxRequestsPerSecond: 20, peakVirtualUsers: 10,
+  p50Ms: 90, p90Ms: 200, p95Ms: 240, p99Ms: 300, maxMs: 400, statusCodes: { '200': 1000 },
+}
+
+const report: RunReport = {
+  runId: 'r1', status: 'Completed', verdict: 'Passed', agentSaturated: false, computedAt: '2026-12-13T10:02:00Z',
+  summary: {
+    sentence: 'shop.example.com handled up to 10 virtual users with p95 under 500 ms.',
+    hasThresholds: true, overall: stats,
+    steps: [{ stepIndex: 0, name: 'List', method: 'GET', path: '/api/products', stats }],
+    errors: [], checks: [{ metric: 'P95LatencyMs', limit: 500, measured: 240, passed: true }],
+    windows: [], capacityPoint: null, firstBreach: null, saturation: null,
+  },
+}
+
+const shared: SharedRun = {
+  scenarioName: 'Slowshop smoke', targetOrigin: 'https://shop.example.com', label: 'abc123', status: 'Completed', verdict: 'Passed',
+  queuedAt: '2026-12-13T10:00:00Z', startedAt: '2026-12-13T10:00:01Z', endedAt: '2026-12-13T10:01:01Z',
+  plannedDurationSeconds: 60, peakVirtualUsers: 10, thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: null },
+  report,
+  series: [{ second: 0, activeVirtualUsers: 10, requests: 16, errors: 0, errorRatePercent: 0, p50Ms: 90, p95Ms: 240, p99Ms: 300, maxMs: 400 }],
+}
+
+function renderAt(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('SharedRunPage', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the report without a session', async () => {
+    // No /api/auth/me route: the stub answers 404 there, and a signed-in-only page would never render.
+    const fetch = stubFetch({ [`/api/shared/${token}`]: { status: 200, body: shared } })
+
+    renderAt(`/r/${token}`)
+
+    expect(await screen.findByRole('heading', { name: 'Slowshop smoke' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Passed: the thresholds held' })).toBeTruthy()
+    expect(screen.getByText(report.summary.sentence)).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Charts' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/api/auth/me')
+  })
+
+  it('explains a revoked or unknown link', async () => {
+    stubFetch({})
+
+    renderAt(`/r/${token}`)
+
+    expect(await screen.findByText(/This link doesn.t work: it was revoked/)).toBeTruthy()
+  })
+})
