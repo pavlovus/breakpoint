@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.7 — 2026-12-13. M1–M4 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). Next: M5. **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.8 — 2026-12-14. M1–M4 done: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). **M5: code and docs done** (T5.1–T5.4: CI gate, baselines, telemetry link, share links, alerts script, KQL pack, runbooks, README); what is left needs production (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
