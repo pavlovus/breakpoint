@@ -8,6 +8,7 @@ using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
 using Breakpoint.Contracts.Agents;
 using Breakpoint.Contracts.Scenarios;
+using Breakpoint.Engine.Analysis;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -226,7 +227,8 @@ public sealed partial class AgentApiController(
             }
 
             run.AgentSaturated |= finished.AgentSaturated;
-            if (!RunStateMachine.IsTerminal(run.Status))
+            var ending = !RunStateMachine.IsTerminal(run.Status);
+            if (ending)
             {
                 var now = clock.GetUtcNow();
                 var (status, reason) = (finished.Reason, run.Status) switch
@@ -248,6 +250,12 @@ public sealed partial class AgentApiController(
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
+                if (ending)
+                {
+                    // One entry per run that ran: docs/kql/runs-by-verdict.kql counts gate failures from it (§16.4).
+                    LogRunEnded(run.Id, run.Status, run.Verdict, run.Trigger, AgentId);
+                }
+
                 return NoContent();
             }
             catch (DbUpdateException) when (attempt < 3)
@@ -355,6 +363,9 @@ public sealed partial class AgentApiController(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId}: metrics batch rejected: {Error}")]
     private partial void LogBatchRejected(Guid runId, string? error);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} ended {Status} with verdict {Verdict} ({Trigger}) on agent {AgentId}")]
+    private partial void LogRunEnded(Guid runId, RunStatus status, RunVerdict? verdict, RunTrigger trigger, Guid agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId} moved to {Status} ({Reason}): agent {AgentId} restarted during the run")]
     private partial void LogAgentRestarted(Guid runId, RunStatus status, RunFailureReason reason, Guid agentId);
