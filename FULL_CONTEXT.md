@@ -215,7 +215,7 @@ Acceptance criteria marked **[T]** must have an automated test.
 ### FR-10 CI integration — performance gate
 - AC1 [T] A User creates **CI tokens** per project (`bp_<prefix>_<secret>`); shown once; stored as SHA-256 hash; revocable; last-used timestamp. Scope: start/read runs in that project only.
 - AC2 [T] `POST /api/ci/runs` `{ scenarioId, label }` with `Authorization: Bearer <token>` starts a run (same checks as FR-05 AC2); `GET /api/ci/runs/{id}` returns status, verdict and report URL.
-- AC3 `scripts/perf-gate.sh` (bash + curl + jq): start → poll every 5 s → print summary → exit `0` (Passed), `1` (Failed thresholds), `2` (Inconclusive/error). Timeout = planned duration + 3 min.
+- AC3 `scripts/perf-gate.sh` (bash + curl + jq): start → poll every 5 s → print summary → exit `0` (Passed), `1` (Failed thresholds), `2` (Inconclusive/error). Timeout = planned duration + 3 min. On timeout, or when the pipeline cancels the step (SIGINT/SIGTERM), it cancels its run first. Transient poll errors (network, 5xx, 429) are retried until the timeout; a refused start or a 401/404 ends it at once. Usage: `BREAKPOINT_URL=… BREAKPOINT_CI_TOKEN=… perf-gate.sh <scenarioId> [label]`; the token is passed to curl on stdin, never on the command line.
 - AC4 My own pipeline uses it in stage `PerfGate` against Slowshop after deployment (§15.2). The CI token is a **secret pipeline variable**.
 - AC5 Demo: Slowshop app setting `Demo__Regression=true` → gate fails; `false` → gate passes. Documented in README.
 
@@ -460,6 +460,9 @@ POST /api/admin/kill-switch { enabled }                   GET /api/admin/audit?p
 POST /api/ci/runs { scenarioId, label }  →  202 { runId, status, plannedDurationSeconds, statusUrl, reportUrl }
 GET  /api/ci/runs/{id}                   →  { runId, status, verdict, plannedDurationSeconds, failureReason, error, summary, reportUrl }
                                             (summary only once the run ended: sentence, totals, p95/p99, error rate, threshold checks)
+POST /api/ci/runs/{id}/cancel            →  202 (same shape) | 409 if it already ended
+                                            (perf-gate.sh cancels its run when it times out or the pipeline is cancelled: no load without a watcher)
+All three answer the same JSON shape.
 ```
 A CI token acts as the project's owner, narrowed to its one project (ADR-037): the scenario and run must belong to that project (404 otherwise), the run counts against the owner's daily quota, the audit entry names the token. Rate limit per token. CI endpoints accept only this scheme; the token is refused everywhere else.
 **Agent API (Authorization: Agent <id>.<secret>)**
