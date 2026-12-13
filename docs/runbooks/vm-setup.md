@@ -101,6 +101,19 @@ ssh azureuser@57.174.224.32 sudo /opt/breakpoint-agent/bin/deploy.sh /tmp/breakp
 
 Rollback: `sudo /opt/breakpoint-agent/bin/rollback.sh`. It swaps `current` and `previous`, so running it again rolls forward. It does not wait for an active run, because a rollback is usually urgent.
 
+### From the pipeline (Environment `agents`)
+
+On `main`, the `DeployAgent` stage does the same without SSH: it starts the VM (`az vm start`), then a deployment job **on the VM** installs the build's `deploy.sh`/`rollback.sh` into `/opt/breakpoint-agent/bin` and runs `deploy.sh` with the build id. One-time setup:
+
+1. Azure DevOps → Pipelines → Environments → **New environment** `agents` → resource **Virtual machines** → Linux → copy the registration script.
+2. Start the VM, SSH in as `azureuser` and paste the script. It installs a small Azure Pipelines agent in `~/azagent` and registers it as a systemd service (`vsts.agent.*`) that runs as `azureuser`. The agent only connects out to `dev.azure.com` over HTTPS, so the NSG needs no new rule.
+3. Check that the job can use `sudo` without a password, as `deploy.sh` needs root: `sudo -n true && echo ok`. Azure VMs grant this to the admin user by default.
+4. On the first pipeline run, permit the pipeline to use the environment (Azure DevOps asks once).
+
+Trade-off (§14.3): this deployment agent runs on the load VM and takes about 100–150 MB of its 1 GB. It is idle while a test runs, and `deploy.sh` waits for an active run anyway.
+
+Check it: `systemctl status 'vsts.agent.*'` on the VM; the environment shows the VM as online.
+
 ## 4. Check that it works
 
 ```bash
