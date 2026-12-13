@@ -1,0 +1,21 @@
+// Agent liveness (scope: appi-coursesmith-prod). The agent posts a heartbeat every 10 s (§8.2),
+// so each minute should show ~6. Pick the time range in the portal.
+
+// 1) Heartbeats per minute: a drop to 0 is the agent stopping (or the VM shutting down at 23:00 UTC).
+requests
+| where url endswith "/api/agent/heartbeat"
+| summarize heartbeats = sum(itemCount), rejected = sumif(itemCount, success == false) by bin(timestamp, 1m)
+| render timechart
+
+// 2) Gaps longer than 30 s between accepted heartbeats, i.e. when it was down and for how long.
+//    (With more than one agent, gaps interleave: add a filter per agent once E1 lands. If the control plane ever
+//    samples its telemetry, short gaps can be sampling: trust gaps of minutes, not of seconds.)
+requests
+| where url endswith "/api/agent/heartbeat" and success == true
+| project timestamp
+| order by timestamp asc
+| extend previous = prev(timestamp)
+| extend gapSeconds = datetime_diff('second', timestamp, previous)
+| where gapSeconds > 30
+| project quietFrom = previous, backAt = timestamp, gapMinutes = round(gapSeconds / 60.0, 1)
+| order by quietFrom desc

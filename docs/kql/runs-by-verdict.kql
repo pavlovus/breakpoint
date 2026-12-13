@@ -1,0 +1,19 @@
+// Runs that ran, by verdict and by who started them (scope: appi-coursesmith-prod).
+// Source: the Information log "Run {RunId} ended {Status} with verdict {Verdict} ({Trigger}) on agent {AgentId}",
+// written once per run when its agent reports the end. Runs cancelled before an agent took them never ran and are not here.
+// The portal runs the block under the cursor (blocks are separated by blank lines), so each block stands alone.
+
+// 1) Per day.
+traces
+| where message has " ended " and message has " with verdict "
+| extend verdict = tostring(customDimensions.Verdict), trigger = tostring(customDimensions.Trigger)
+| summarize runs = count() by day = bin(timestamp, 1d), trigger, verdict
+| order by day desc, trigger asc, verdict asc
+
+// 2) How often the CI gate fails (FR-10): Failed = a threshold was breached; Inconclusive = the run didn't complete.
+traces
+| where message has " ended " and message has " with verdict "
+| where tostring(customDimensions.Trigger) == "CI"
+| extend verdict = tostring(customDimensions.Verdict)
+| summarize runs = count(), failed = countif(verdict == "Failed"), inconclusive = countif(verdict == "Inconclusive")
+| extend failedPercent = round(100.0 * failed / runs, 1)

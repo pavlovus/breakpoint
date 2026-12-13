@@ -1,0 +1,14 @@
+// What fails on the control plane (scope: appi-coursesmith-prod). Alert 2 (HTTP 5xx > 5 in 5 min) points here.
+
+// 1) Failed requests by endpoint and status code. 4xx are mostly expected (401 after a sign-out, 404 on a deleted run,
+//    409 on a conflict); 5xx never are.
+requests
+| where success == false
+| summarize failures = sum(itemCount), lastSeen = max(timestamp) by name, resultCode
+| order by toint(resultCode) desc, failures desc
+
+// 2) The exceptions behind them: type, message and where they happened. Take an operation_Id to trace-by-id.kql.
+exceptions
+| summarize occurrences = sum(itemCount), lastSeen = max(timestamp), anyOperation = take_any(operation_Id)
+    by type, outerMessage, operation_Name
+| order by lastSeen desc

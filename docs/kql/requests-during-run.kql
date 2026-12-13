@@ -1,0 +1,28 @@
+// The target's side of one load test (scope: appi-slowshop-prod). Set the run's window in both blocks: the report shows
+// the start and end, and its "Open target telemetry" link (F-14) opens a ready summary of the same window.
+// The portal runs the block under the cursor (blocks are separated by blank lines), so each block stands alone.
+
+// 1) Latency per endpoint over the run, 10 s buckets: compare with Breakpoint's own chart of the same seconds.
+let from = datetime(2026-12-14T10:00:00Z);
+let to = datetime(2026-12-14T10:05:00Z);
+requests
+| where timestamp between (from .. to)
+| summarize requests = sum(itemCount), p95Ms = percentile(duration, 95) by bin(timestamp, 10s), name
+| render timechart
+
+// 2) Time inside SQL vs outside it, per endpoint. If p95 grows while the SQL part stays flat, requests are waiting for
+//    something else: with GET api/report that is the thread pool (sync-over-async, thread-pool starvation).
+//    Ratios and percentiles come from the sampled operations, which sampling keeps whole.
+let from = datetime(2026-12-14T10:00:00Z);
+let to = datetime(2026-12-14T10:05:00Z);
+let sqlPerOperation = dependencies
+    | where timestamp between (from .. to) and type =~ "SQL"
+    | summarize sqlMs = sum(duration) by operation_Id;
+requests
+| where timestamp between (from .. to)
+| join kind=leftouter sqlPerOperation on operation_Id
+| extend outsideSqlMs = duration - coalesce(sqlMs, 0.0)
+| summarize sampledRequests = count(), p95Ms = round(percentile(duration, 95), 1),
+            p95SqlMs = round(percentile(coalesce(sqlMs, 0.0), 95), 1), p95OutsideSqlMs = round(percentile(outsideSqlMs, 95), 1)
+    by name
+| order by p95Ms desc

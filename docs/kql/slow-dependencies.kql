@@ -1,0 +1,22 @@
+// Where the target spends its time in SQL (scope: appi-slowshop-prod). See docs/slowshop-bottlenecks.md.
+// The portal runs the block under the cursor (blocks are separated by blank lines), so each block stands alone.
+
+// 1) SQL time by endpoint: total time is what to fix first (many fast calls can cost more than one slow call).
+dependencies
+| where type =~ "SQL"
+| summarize calls = sum(itemCount), p95Ms = round(percentile(duration, 95), 1), totalSeconds = round(sum(duration * itemCount) / 1000, 1)
+    by endpoint = operation_Name, target
+| order by totalSeconds desc
+
+// 2) SQL calls per request: the N+1 signature. A healthy endpoint makes 1-2; GET api/categories/with-products makes one per category.
+//    Sampling keeps or drops whole operations, so the ratio stays right under load.
+let sqlPerOperation = dependencies
+    | where type =~ "SQL"
+    | summarize sqlCalls = count(), sqlMs = sum(duration) by operation_Id;
+requests
+| project operation_Id, endpoint = name, durationMs = duration
+| join kind=leftouter sqlPerOperation on operation_Id
+| summarize sampledRequests = count(), sqlCallsPerRequest = round(avg(coalesce(sqlCalls, long(0))), 1),
+            p95Ms = round(percentile(durationMs, 95), 1), p95SqlMs = round(percentile(coalesce(sqlMs, 0.0), 95), 1)
+    by endpoint
+| order by sqlCallsPerRequest desc

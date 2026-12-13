@@ -1,0 +1,9 @@
+// Alert 1 "Agent offline" (scope: appi-coursesmith-prod; scheduled every 5 min over 15 min; fires when it returns a row).
+// Edge-triggered on purpose (ADR-042): the VM is off most of the day, so "no heartbeat" alone would fire all night.
+// This returns a row only when the agent WAS heartbeating in the older 10 minutes and has gone silent for the last 5.
+// The nightly auto-shutdown (23:00 UTC) is muted by the alert processing rule apr-agent-nightly-shutdown.
+requests
+| where timestamp > ago(15m)
+| where url endswith "/api/agent/heartbeat" and success == true
+| summarize earlier = countif(timestamp <= ago(5m)), recent = countif(timestamp > ago(5m))
+| where earlier > 0 and recent == 0

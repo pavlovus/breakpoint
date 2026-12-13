@@ -1,0 +1,8 @@
+// Alert 3 "Run lost its agent" (scope: appi-coursesmith-prod; scheduled every 15 min; fires on any row).
+// Two code paths fail a run with Reason = AgentLost, and both log that property (covered by tests):
+//   - the watchdog: no metrics from the running agent for 15 s;
+//   - the agent itself: it asked for new work while it still held a running run, so it restarted mid-run.
+traces
+| where tostring(customDimensions.Reason) == "AgentLost" or message has "(AgentLost)"
+| project timestamp, runId = tostring(customDimensions.RunId), agentId = tostring(customDimensions.AgentId), message
+| order by timestamp desc

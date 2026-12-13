@@ -1,0 +1,8 @@
+// Everything in one operation, in order: the request, its SQL and HTTP calls, logs and exceptions.
+// Scope: either App Insights resource. Get the id from a failed request, an exception or a log entry (operation_Id).
+let id = "<operation_Id>";
+union requests, dependencies, traces, exceptions
+| where operation_Id == id
+| project timestamp, itemType, name, target, durationMs = duration, resultCode, success,
+          message, exception = outerMessage, cloud_RoleName
+| order by timestamp asc

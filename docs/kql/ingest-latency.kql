@@ -1,0 +1,9 @@
+// How long the control plane takes to accept one metrics batch from the agent (scope: appi-coursesmith-prod).
+// The agent posts one batch per second while a run is active; if p95 nears 1 s, ingestion falls behind the run
+// and the live charts lag. Duration is server time (it includes SQL), in ms.
+requests
+| where url has "/api/agent/runs/" and url endswith "/metrics"
+| summarize batches = sum(itemCount), failed = sumif(itemCount, success == false),
+            p50Ms = round(percentile(duration, 50), 1), p95Ms = round(percentile(duration, 95), 1), maxMs = round(max(duration), 1)
+    by bin(timestamp, 5m)
+| order by timestamp desc
