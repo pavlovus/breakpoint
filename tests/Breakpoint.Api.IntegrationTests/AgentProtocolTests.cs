@@ -172,6 +172,9 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
         Assert.False(afterCancel);
         Assert.Equal(HttpStatusCode.NoContent, finished.StatusCode);
         Assert.Equal("Cancelled", ended.Status);
+        // docs/kql/runs-by-verdict.kql reads these values.
+        var log = Assert.Single(h.Logs.Entries, e => e.Values.TryGetValue("{OriginalFormat}", out var f) && $"{f}".StartsWith("Run {RunId} ended", StringComparison.Ordinal));
+        Assert.Equal((run.Id, "Cancelled", "Inconclusive", "Manual"), ((Guid)log.Values["RunId"]!, $"{log.Values["Status"]}", $"{log.Values["Verdict"]}", $"{log.Values["Trigger"]}"));
         // Whole-scenario points: both steps merged (2 × 10, then 2 × 20 requests).
         Assert.Equal([0, 1], all.Select(p => p.Second));
         Assert.Equal([20, 40], all.Select(p => p.Requests));
