@@ -58,6 +58,9 @@ public sealed class TelemetryLinkTests(SqlServerFixture sql)
         Assert.Equal(ResourceId, JsonDocument.Parse(link.Scope).RootElement.GetProperty("resources")[0].GetProperty("resourceId").GetString());
         Assert.Equal("2026-12-14T08:00:00.000Z/2026-12-14T08:04:00.500Z", link.Timespan);
         Assert.Contains("union requests, dependencies", link.Query, StringComparison.Ordinal);
+        // Sampled telemetry: a row stands for itemCount calls, so count() would undercount under load.
+        Assert.Contains("calls = sum(itemCount)", link.Query, StringComparison.Ordinal);
+        Assert.DoesNotContain("count()", link.Query, StringComparison.Ordinal);
         Assert.Contains("between (datetime(2026-12-14T08:00:00.000Z) .. datetime(2026-12-14T08:04:00.500Z))", link.Query, StringComparison.Ordinal);
     }
 
