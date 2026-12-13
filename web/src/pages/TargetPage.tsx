@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { useDeleteTarget, useTarget, useVerifyTarget } from '../api/hooks'
+import { useDeleteTarget, useSetAppInsights, useTarget, useVerifyTarget } from '../api/hooks'
+import { ApiError } from '../api/client'
+import type { Target } from '../api/types'
 import { errorMessage, formatDateTime } from '../components/format'
-import { Alert, Button, Card, CopyButton, QueryState, TargetStatusBadge } from '../components/ui'
+import { Alert, Button, Card, CopyButton, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
 
 /** FR-03 AC7: exact instructions, a "Verify now" button and a readable reason when it fails. */
 export function TargetPage() {
@@ -62,6 +65,8 @@ export function TargetPage() {
             {verify.isSuccess && t.status === 'Verified' ? <Alert tone="success">Verified. You can now run scenarios against this target.</Alert> : null}
           </Card>
 
+          <AppInsightsCard key={t.appInsightsResourceId ?? ''} target={t} />
+
           <div>
             <Button
               variant="danger"
@@ -79,5 +84,46 @@ export function TargetPage() {
         </>
       ) : null}
     </div>
+  )
+}
+
+/** F-14: the target's own App Insights, so a run report can open its server-side telemetry for the run's window. */
+function AppInsightsCard({ target }: { target: Target }) {
+  const save = useSetAppInsights(target.id)
+  const [value, setValue] = useState(target.appInsightsResourceId ?? '')
+  const changed = value.trim() !== (target.appInsightsResourceId ?? '')
+  // The field message says which shape is expected; the generic validation title would not.
+  const fieldError = save.error instanceof ApiError ? Object.values(save.error.problem.errors ?? {})[0]?.[0] : undefined
+
+  return (
+    <Card className="space-y-3">
+      <h2 className="font-semibold">Target telemetry <span className="font-normal text-slate-500">(optional)</span></h2>
+      <form
+        className="flex items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate(value.trim() || null)
+        }}
+      >
+        <label className="flex-1 text-sm">
+          <span className="mb-1 block font-medium text-slate-700">App Insights resource ID</span>
+          <input
+            className={`${inputClass} font-mono text-xs`}
+            value={value}
+            maxLength={500}
+            placeholder="/subscriptions/…/resourceGroups/…/providers/microsoft.insights/components/…"
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <span className="mt-1 block text-xs text-slate-500">
+            From the component&apos;s Properties in the Azure portal. Run reports then link to its logs for the run&apos;s time window; the portal uses your own access.
+          </span>
+        </label>
+        <Button type="submit" disabled={!changed || save.isPending}>Save</Button>
+        {target.appInsightsResourceId ? (
+          <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => save.mutate(null)}>Remove</Button>
+        ) : null}
+      </form>
+      {save.isError ? <Alert>{fieldError ?? errorMessage(save.error)}</Alert> : null}
+    </Card>
   )
 }

@@ -25,6 +25,7 @@ export const keys = {
   runReport: (id: string) => ['runs', id, 'report'] as const,
   ciTokens: (projectId: string) => ['projects', projectId, 'ci-tokens'] as const,
   runBaseline: (id: string) => ['runs', id, 'baseline'] as const,
+  runTelemetry: (id: string) => ['runs', id, 'telemetry'] as const,
   comparison: (baselineId: string, currentId: string) => ['comparisons', baselineId, currentId] as const,
 }
 
@@ -65,6 +66,27 @@ export function useVerifyTarget(id: string) {
     },
   })
 }
+
+/** F-14: null or blank clears it. */
+export function useSetAppInsights(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (resourceId: string | null) => putJson<Target>(`/api/targets/${id}/app-insights`, { resourceId }),
+    onSuccess: (target) => {
+      client.setQueryData(keys.target(id), target)
+      // The link of every run against this target may have appeared or gone.
+      return client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'runs' && q.queryKey[2] === 'telemetry' })
+    },
+  })
+}
+
+/** F-14: the portal link of the run's target telemetry; null when the target has no App Insights set. */
+export const useTelemetryLink = (runId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.runTelemetry(runId),
+    queryFn: () => apiFetch<{ url: string | null }>(`/api/runs/${runId}/telemetry`),
+    enabled,
+  })
 
 export function useDeleteTarget(target: Target | undefined) {
   const client = useQueryClient()

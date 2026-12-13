@@ -19,6 +19,8 @@ export interface Target {
   lastVerificationAttemptAt: string | null
   lastVerificationError: string | null
   verification: { fileUrl: string; fileContent: string }
+  /** F-14: ARM id of the target's App Insights component, if the owner set one. */
+  appInsightsResourceId: string | null
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'

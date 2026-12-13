@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useBaseline, useCancelRun, useMarkBaseline, useRun, useRunReport, useRunScenario, useRunSeries } from '../api/hooks'
+import { useBaseline, useCancelRun, useMarkBaseline, useRun, useRunReport, useRunScenario, useRunSeries, useTelemetryLink } from '../api/hooks'
 import type { Run, RunReport, ScenarioDefinition, StepPoint } from '../api/types'
 import { errorMessage, formatCount, formatDateTime, formatMs, formatPercent } from '../components/format'
 import { Alert, Button, Card, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
@@ -35,6 +35,7 @@ function RunView({ run }: { run: Run }) {
     <>
       <RunHeader run={run} />
       {!active ? <BaselineBar run={run} /> : null}
+      {!active && run.startedAt ? <TelemetryLink run={run} /> : null}
       {run.status === 'Queued' ? <Alert tone="info">Waiting for a load agent to pick up the run…</Alert> : null}
       {run.status === 'Assigned' ? <Alert tone="info">The load agent is starting the run…</Alert> : null}
 
@@ -140,6 +141,18 @@ function BaselineBar({ run }: { run: Run }) {
       </div>
       {mark.isError ? <Alert>{errorMessage(mark.error)}</Alert> : null}
     </div>
+  )
+}
+
+/** FR-08 AC6 (F-14): the target's own server-side view of the same minutes, if its owner set App Insights on it. */
+function TelemetryLink({ run }: { run: Run }) {
+  const link = useTelemetryLink(run.id, true)
+  const url = link.data?.url
+  if (!url) return null
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-medium text-orange-700 underline-offset-2 hover:underline">
+      Open target telemetry (App Insights) ↗
+    </a>
   )
 }
 
