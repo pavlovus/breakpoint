@@ -53,7 +53,8 @@ public static partial class AppInsights
             "// Breakpoint: the target's side of the load test window",
             "union requests, dependencies",
             $"| where timestamp between (datetime({start}) .. datetime({end}))",
-            "| summarize calls = count(), failed = countif(success == false), p95Ms = round(percentile(duration, 95), 1) by itemType, name",
+            // Targets sample their telemetry under load (Slowshop keeps 5 traces/s): each row stands for itemCount calls.
+            "| summarize calls = sum(itemCount), failed = sumif(itemCount, success == false), p95Ms = round(percentile(duration, 95), 1) by itemType, name",
             "| order by p95Ms desc");
         var scope = JsonSerializer.Serialize(new { resources = new[] { new { resourceId } } });
 
