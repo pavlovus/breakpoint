@@ -30,7 +30,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter, TimeProv
     public async Task<ActionResult<RunResponse>> Start(Guid scenarioId, StartRunRequest? request, CancellationToken cancellationToken)
     {
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var result = await starter.StartAsync(scenarioId, RunTrigger.Manual, request?.Label, userId, cancellationToken);
+        var result = await starter.StartAsync(scenarioId, new RunStartCaller(userId, RunTrigger.Manual), request?.Label, cancellationToken);
         if (result.Errors is { } errors)
         {
             foreach (var (key, messages) in errors)

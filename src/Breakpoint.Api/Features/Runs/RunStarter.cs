@@ -13,8 +13,8 @@ using Microsoft.Extensions.Options;
 namespace Breakpoint.Api.Features.Runs;
 
 /// <summary>
-/// Every check before load may be sent (FR-05 AC2), in one place for the UI and (M5) the CI API: the
-/// scenario is the caller's, the kill switch is off, the scenario is still valid under today's caps, the
+/// Every check before load may be sent (FR-05 AC2), in one place for the UI and the CI API: the
+/// scenario is the caller's (and in the caller's project, for a CI token), the kill switch is off, the scenario is still valid under today's caps, the
 /// target is verified and <b>still serves its token right now</b> (FR-03 AC4), the daily quota is not used up.
 /// </summary>
 public sealed partial class RunStarter(
@@ -26,11 +26,15 @@ public sealed partial class RunStarter(
     TimeProvider clock,
     ILogger<RunStarter> logger)
 {
-    public async Task<RunStartResult> StartAsync(Guid scenarioId, RunTrigger trigger, string? label, Guid userId, CancellationToken cancellationToken)
+    public async Task<RunStartResult> StartAsync(Guid scenarioId, RunStartCaller caller, string? label, CancellationToken cancellationToken)
     {
-        // Through the owner filter: another user's scenario is simply not found.
+        ArgumentNullException.ThrowIfNull(caller);
+        var userId = caller.UserId;
+
+        // Through the owner filter: another user's scenario is simply not found. A CI token is narrowed to its
+        // project: the owner's scenarios elsewhere are just as invisible to it.
         var scenario = await db.Scenarios.Include(s => s.Target).SingleOrDefaultAsync(s => s.Id == scenarioId, cancellationToken);
-        if (scenario is null)
+        if (scenario is null || (caller.ProjectId is { } projectId && scenario.ProjectId != projectId))
         {
             return RunStartResult.Problem(StatusCodes.Status404NotFound, "Scenario not found.");
         }
@@ -84,7 +88,7 @@ public sealed partial class RunStarter(
             ScenarioName = scenario.Name,
             TargetOrigin = target.Origin,
             ScenarioSnapshot = scenario.Definition,
-            Trigger = trigger,
+            Trigger = caller.Trigger,
             Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
             StartedByUserId = userId,
             QueuedAt = now,
@@ -98,8 +102,9 @@ public sealed partial class RunStarter(
             targetOrigin = target.Origin,
             peakVirtualUsers = run.PeakVirtualUsers,
             durationSeconds = run.PlannedDurationSeconds,
-            trigger,
+            trigger = caller.Trigger,
             run.Label,
+            ciTokenId = caller.CiTokenId,
         });
         await db.SaveChangesAsync(cancellationToken);
 
@@ -111,6 +116,9 @@ public sealed partial class RunStarter(
     [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} queued by {UserId}: {VirtualUsers} VUs, {DurationSeconds} s")]
     private partial void LogRunQueued(Guid runId, Guid userId, int virtualUsers, int durationSeconds);
 }
+
+/// <summary>Who starts a run: a user in the UI, or a CI token acting for the project's owner (ADR-037).</summary>
+public sealed record RunStartCaller(Guid UserId, RunTrigger Trigger, Guid? ProjectId = null, Guid? CiTokenId = null);
 
 public sealed record RunStartResult(Run? Run, int StatusCode, string? Title, IDictionary<string, string[]>? Errors)
 {
