@@ -139,7 +139,9 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
         var deleted = await strategy.ExecuteAsync(async () =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            await db.Runs.Where(r => r.ScenarioId == id).ExecuteUpdateAsync(r => r.SetProperty(x => x.ScenarioId, (Guid?)null), cancellationToken);
+            // A baseline means "of this scenario": without the scenario it is just a run.
+            await db.Runs.Where(r => r.ScenarioId == id).ExecuteUpdateAsync(
+                r => r.SetProperty(x => x.ScenarioId, (Guid?)null).SetProperty(x => x.IsBaseline, false), cancellationToken);
             var count = await db.Scenarios.Where(s => s.Id == id).ExecuteDeleteAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return count;

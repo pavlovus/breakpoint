@@ -70,6 +70,9 @@ public sealed class Run
     /// </summary>
     public RunVerdict? Verdict { get; set; }
 
+    /// <summary>The reference its scenario's later runs are compared with (FR-09, ADR-039). At most one per scenario.</summary>
+    public bool IsBaseline { get; set; }
+
     public byte[] RowVersion { get; init; } = [];
 }
 

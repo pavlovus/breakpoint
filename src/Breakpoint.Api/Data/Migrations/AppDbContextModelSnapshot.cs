@@ -295,6 +295,9 @@ namespace Breakpoint.Api.Data.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<bool>("IsBaseline")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Label")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -372,6 +375,10 @@ namespace Breakpoint.Api.Data.Migrations
                         .HasFilter("[Status] IN (N'Queued', N'Assigned', N'Running')");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Status", "QueuedAt"), new[] { "AgentId" });
+
+                    b.HasIndex(new[] { "ScenarioId" }, "IX_Runs_Baseline")
+                        .IsUnique()
+                        .HasFilter("[IsBaseline] = 1 AND [ScenarioId] IS NOT NULL");
 
                     b.ToTable("Runs", t =>
                         {

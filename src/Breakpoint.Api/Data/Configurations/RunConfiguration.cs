@@ -27,6 +27,14 @@ internal sealed class RunConfiguration : IEntityTypeConfiguration<Run>
             .IncludeProperties(r => r.AgentId)
             .HasFilter("[Status] IN (N'Queued', N'Assigned', N'Running')");
         builder.HasIndex(r => new { r.StartedByUserId, r.QueuedAt });
+        // Declared, because the filtered index below would otherwise be taken as the FK's index, and it can't serve
+        // "all runs of a scenario" (scenario delete, FK checks).
+        builder.HasIndex(r => r.ScenarioId);
+        // One baseline per scenario, as a database fact (ADR-039). NULLs excluded: SQL Server's unique index would
+        // treat every detached run (scenario deleted) as the same key.
+        builder.HasIndex(r => r.ScenarioId, "IX_Runs_Baseline")
+            .IsUnique()
+            .HasFilter("[IsBaseline] = 1 AND [ScenarioId] IS NOT NULL");
         builder.ToTable(t => t.HasCheckConstraint("CK_Runs_ScenarioSnapshot_IsJson", "ISJSON([ScenarioSnapshot]) = 1"));
     }
 }
