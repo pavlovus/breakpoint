@@ -1,4 +1,5 @@
 using Azure.Monitor.OpenTelemetry.AspNetCore;
+using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Resources;
 
 namespace Breakpoint.Api.Infrastructure;
@@ -12,6 +13,16 @@ internal static class TelemetryExtensions
     /// </summary>
     public static IServiceCollection AddPlatformTelemetry(this IServiceCollection services, IConfiguration configuration)
     {
+        // A share token in a URL is a working credential: request telemetry must not keep it (§0.2, ADR-041).
+        // Configured even without an exporter, so tests can check the hook is in place.
+        services.Configure<AspNetCoreTraceInstrumentationOptions>(options => options.EnrichWithHttpRequest = (activity, request) =>
+        {
+            if (RedactPath(request.Path.Value) is { } redacted)
+            {
+                activity.SetTag("url.path", redacted);
+            }
+        });
+
         if (string.IsNullOrWhiteSpace(configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
         {
             return services;
@@ -22,5 +33,21 @@ internal static class TelemetryExtensions
             .ConfigureResource(resource => resource.AddService("breakpoint-api"))
             .UseAzureMonitor();
         return services;
+    }
+
+    private static readonly string[] SecretPathPrefixes = ["/api/shared/", "/r/"];
+
+    /// <summary>The path with the share token replaced, or null when the path carries no secret.</summary>
+    internal static string? RedactPath(string? path)
+    {
+        foreach (var prefix in SecretPathPrefixes)
+        {
+            if (path is not null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && path.Length > prefix.Length)
+            {
+                return path[..prefix.Length] + "[redacted]";
+            }
+        }
+
+        return null;
     }
 }
