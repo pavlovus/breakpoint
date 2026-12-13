@@ -132,6 +132,31 @@ public sealed class PerfGateScriptTests
     }
 
     [Fact]
+    public async Task A_run_no_agent_takes_is_cancelled_with_a_hint()
+    {
+        await using var api = await FakeCiApi.StartAsync();
+        api.PlannedDurationSeconds = 0;
+
+        var result = await RunScriptAsync(api, extraSeconds: 1);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("no load agent took the run", result.Output, StringComparison.Ordinal);
+        Assert.Contains($"run {RunId} cancelled", result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_scenario_id_that_is_not_a_guid_is_refused_before_any_call()
+    {
+        await using var api = await FakeCiApi.StartAsync();
+
+        var result = await RunScriptAsync(api, scenarioId: "$(PerfGateScenarioId)");
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("the scenario id must be a GUID, got '$(PerfGateScenarioId)'", result.Output, StringComparison.Ordinal);
+        Assert.Empty(api.Requests);
+    }
+
+    [Fact]
     public async Task A_cancelled_pipeline_step_cancels_the_run()
     {
         await using var api = await FakeCiApi.StartAsync();
@@ -166,11 +191,11 @@ public sealed class PerfGateScriptTests
         [new ReportCheck(ThresholdMetric.P95LatencyMs, 500, passed ? 120 : 1900, passed)]);
 
     private static async Task<(int ExitCode, string Output)> RunScriptAsync(
-        FakeCiApi api, string? label = null, int extraSeconds = 30, bool signalAfterFirstPoll = false, bool azurePipelines = false)
+        FakeCiApi api, string? label = null, int extraSeconds = 30, bool signalAfterFirstPoll = false, bool azurePipelines = false, string? scenarioId = null)
     {
         var start = new ProcessStartInfo("bash") { RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(RepositoryRoot(), "scripts", "perf-gate.sh"));
-        start.ArgumentList.Add(ScenarioId.ToString());
+        start.ArgumentList.Add(scenarioId ?? ScenarioId.ToString());
         if (label is not null)
         {
             start.ArgumentList.Add(label);

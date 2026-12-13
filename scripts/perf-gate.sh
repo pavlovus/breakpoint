@@ -34,6 +34,8 @@ command -v curl >/dev/null || fail "curl is required"
 command -v jq >/dev/null || fail "jq is required"
 
 readonly SCENARIO_ID="$1" LABEL="${2:-}" BASE="${BREAKPOINT_URL%/}"
+[[ "$SCENARIO_ID" =~ ^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$ ]] ||
+  fail "the scenario id must be a GUID, got '$SCENARIO_ID' (in a pipeline: is the variable set?)"
 BODY_FILE="$(mktemp)"
 readonly BODY_FILE
 trap 'rm -f "$BODY_FILE"' EXIT
@@ -102,6 +104,7 @@ last=""
 while :; do
   if (($(date +%s) >= deadline)); then
     error "no verdict ${EXTRA_SECONDS}s after the planned end (status: ${last:-unknown})"
+    if [[ "$last" == Queued ]]; then error "no load agent took the run: is the agent online (Admin > Agents)?"; fi
     cancel_run
     exit 2
   fi
