@@ -1,5 +1,6 @@
-# Breakpoint CI/CD (FULL_CONTEXT §15). PR → Build only; main → Build + Deploy.
-# Later milestones add: DeployAgent (M5, Environment "agents" VM resource) and PerfGate (M5).
+# Breakpoint CI/CD (FULL_CONTEXT §15). PR → Build only; main → Build, Deploy, DeployAgent.
+# Environment "agents" holds the VM vm-bp-agent-01. M5 adds PerfGate.
+
 
 trigger:
   branches:
@@ -15,6 +16,8 @@ variables:
   sqlServer: sql-coursesmith-pv7002.database.windows.net
   apiAppName: app-breakpoint-pv7002
   slowshopAppName: app-slowshop-pv7002
+  resourceGroup: rg-coursesmith-prod
+  agentVmName: vm-bp-agent-01
 
 stages:
   - stage: Build
@@ -192,3 +195,43 @@ stages:
                     smoke "https://$(apiAppName).azurewebsites.net/health/ready" &&
                     smoke "https://$(slowshopAppName).azurewebsites.net/health/ready"
                   displayName: Smoke test /health/ready
+
+  - stage: DeployAgent
+    dependsOn: Deploy
+    jobs:
+      # The VM shuts down every night (§13.5); a deployment job for an offline VM would just wait. Starting a running
+      # VM is a no-op. The service connection is Contributor on the resource group (ADR-038).
+      - job: StartVm
+        displayName: Start the agent VM
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: none
+          - task: AzureCLI@2
+            displayName: az vm start
+            inputs:
+              azureSubscription: $(azureSubscription)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: az vm start --resource-group $(resourceGroup) --name $(agentVmName)
+
+      # Runs on the VM itself (Environment "agents", VM resource, §14.3): the build's VM scripts replace the
+      # installed ones, then deploy.sh waits for an active run, switches the release, restarts the service and
+      # rolls back by itself if it doesn't come up.
+      - deployment: DeployAgent
+        displayName: Deploy the load agent
+        dependsOn: StartVm
+        environment:
+          name: agents
+          resourceType: VirtualMachine
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: |
+                    set -euo pipefail
+                    drop="$(Pipeline.Workspace)/drop"
+                    sudo install -m 0755 -o root -g root "$drop/vm/deploy.sh" "$drop/vm/rollback.sh" /opt/breakpoint-agent/bin/
+                    sudo /opt/breakpoint-agent/bin/deploy.sh "$drop/agent.tar.gz" "$(Build.BuildId)"
+                  displayName: deploy.sh
+
