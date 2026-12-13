@@ -273,6 +273,7 @@ public sealed partial class AgentApiController(
         var stale = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter])
             .Where(r => r.AgentId == agentId && (r.Status == RunStatus.Assigned || r.Status == RunStatus.Running))
             .ToListAsync(cancellationToken);
+        var lost = new List<Guid>();
         foreach (var run in stale)
         {
             if (run.Status == RunStatus.Assigned)
@@ -282,6 +283,7 @@ public sealed partial class AgentApiController(
             else
             {
                 RunStateMachine.Transition(run, RunStatus.Failed, now, RunFailureReason.AgentLost, "The agent restarted during the run.");
+                lost.Add(run.Id);
             }
         }
 
@@ -290,6 +292,11 @@ public sealed partial class AgentApiController(
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
+                // Same Reason property as the watchdog's AgentLost, so one alert query sees both paths (§16.3).
+                foreach (var runId in lost)
+                {
+                    LogAgentRestarted(runId, RunStatus.Failed, RunFailureReason.AgentLost, agentId);
+                }
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -348,4 +355,7 @@ public sealed partial class AgentApiController(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId}: metrics batch rejected: {Error}")]
     private partial void LogBatchRejected(Guid runId, string? error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId} moved to {Status} ({Reason}): agent {AgentId} restarted during the run")]
+    private partial void LogAgentRestarted(Guid runId, RunStatus status, RunFailureReason reason, Guid agentId);
 }
