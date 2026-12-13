@@ -517,6 +517,39 @@ namespace Breakpoint.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Breakpoint.Api.Data.Entities.ShareLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("binary(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "RunId" }, "IX_ShareLinks_Active")
+                        .IsUnique()
+                        .HasFilter("[RevokedAt] IS NULL");
+
+                    b.ToTable("ShareLinks");
+                });
+
             modelBuilder.Entity("Breakpoint.Api.Data.Entities.Target", b =>
                 {
                     b.Property<Guid>("Id")
@@ -796,6 +829,17 @@ namespace Breakpoint.Api.Data.Migrations
                     b.Navigation("Project");
 
                     b.Navigation("Target");
+                });
+
+            modelBuilder.Entity("Breakpoint.Api.Data.Entities.ShareLink", b =>
+                {
+                    b.HasOne("Breakpoint.Api.Data.Entities.Run", "Run")
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Run");
                 });
 
             modelBuilder.Entity("Breakpoint.Api.Data.Entities.Target", b =>
