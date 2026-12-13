@@ -780,8 +780,10 @@ Triggers: PR → `Build` only; `main` → all stages.
 ### 16.1 Telemetry
 - Control plane + Slowshop: `AddOpenTelemetry().UseAzureMonitor()` (requests, dependencies, exceptions, logs); cloud role names `breakpoint-api`, `slowshop-api`.
 - Structured logs with message templates and `RunId`/`AgentId` scopes; no PII, no target headers.
-- Custom `Meter("Breakpoint")`: `runs.started`, `runs.completed{verdict}`, `runs.failed{reason}`, `agent.metrics.ingest_ms` (histogram), `agent.heartbeat.lag_s`, `verification.failed`.
-- Custom `ActivitySource("Breakpoint")`: spans for run start checks, metrics ingestion, summary computation.
+- Custom `Meter("Breakpoint")`: `runs.started`, `runs.completed{verdict}`, `runs.failed{reason}`, `agent.metrics.ingest_ms` (histogram), `agent.heartbeat.lag_s`, `verification.failed`. **Phase B (ADR-042).**
+- Custom `ActivitySource("Breakpoint")`: spans for run start checks, metrics ingestion, summary computation. **Phase B (ADR-042).**
+- **Phase A signals (ADR-042):** request telemetry (the agent's `POST /api/agent/heartbeat` every 10 s = liveness; `…/metrics` duration = ingest latency), structured logs with stable property names (`Run {RunId} ended {Status} with verdict {Verdict} ({Trigger})`; `Reason = AgentLost` from the watchdog and from an agent restart), App Service platform metrics (`Http5xx`). Request telemetry never records a share token (paths redacted, ADR-041).
+- Counting in KQL: telemetry may be sampled (Slowshop: rate-limited, 5 traces/s), so counts are `sum(itemCount)`, never `count()`.
 - Agent (SHOULD F-20): OTel exporter, role `breakpoint-agent`; **never** emit a span/log per load request (would flood telemetry and cost money).
 - Slowshop under load: sampling explicitly configured (e.g. 10 %) so a test doesn't exceed the 0.1 GB/day cap; documented in `docs/slowshop-bottlenecks.md`.
 
@@ -790,15 +792,16 @@ Triggers: PR → `Build` only; `main` → all stages.
 - App Service health check on **`/health/live`** for both apps; `/health/ready` is called only by the pipeline smoke test and manual checks (ADR-031).
 
 ### 16.3 Alerts
-1. **Agent offline**: no heartbeat > 5 min (log/metric alert on `agent.heartbeat.lag_s` or a scheduled KQL query) → email. *(MUST)*
-2. Control plane HTTP 5xx > 5 in 5 min. *(MUST)*
-3. Run failed with `AgentLost` (custom metric) → email. *(SHOULD)*
-4. Availability test on `/health/live` of the control plane (not `/ready`, ADR-031). *(SHOULD)*
+Created by `scripts/ops/create-alerts.sh` (idempotent: an existing rule is left alone; `ALERT_EMAIL` comes from the environment, never from the repo). All go to action group `ag-breakpoint` (email).
+1. **Agent offline** *(MUST)*: scheduled query on `appi-coursesmith-prod` every 5 min over 15 min (`docs/kql/agent-offline.kql`): heartbeats in the older 10 min but **none in the last 5 min** → fires once when an agent stops, not all the time the VM is off (it is off most of the day, ADR-042). Alert processing rule `apr-agent-nightly-shutdown` removes the email 22:55–23:20 UTC (auto-shutdown at 23:00). Auto-resolves.
+2. **Control plane HTTP 5xx > 5 in 5 min** *(MUST)*: metric alert on `app-breakpoint-pv7002` `Http5xx` (total, 5 min window, every 1 min).
+3. **Run lost its agent** *(SHOULD)*: scheduled query every 15 min (`docs/kql/agent-lost.kql`): any log with `Reason = AgentLost`.
+4. Availability test on `/health/live` *(SHOULD)*: **not created**. Standard tests are billed per execution; the App Service health check on `/health/live` and alert 2 cover the same failure for free (ADR-042).
 5. Budget alerts. *(when Cost Management is available)*
 
 ### 16.4 KQL pack (`docs/kql/`)
-- `runs-by-verdict.kql`, `ingest-latency.kql`, `agent-heartbeat.kql`, `failed-requests.kql`, `trace-by-id.kql`.
-- Slowshop: `slow-dependencies.kql` (p95 by SQL statement/target), `requests-during-run.kql` (parameterised by time window — used in the demo to explain the bottleneck).
+- Platform (`appi-coursesmith-prod`): `runs-by-verdict.kql`, `ingest-latency.kql`, `agent-heartbeat.kql`, `agent-offline.kql` (alert 1), `agent-lost.kql` (alert 3), `failed-requests.kql`, `trace-by-id.kql`.
+- Slowshop (`appi-slowshop-prod`): `slow-dependencies.kql` (p95 by SQL statement/target), `requests-during-run.kql` (parameterised by time window — used in the demo to explain the bottleneck; the report's "Open target telemetry" link opens a similar query, F-14).
 
 ### 16.5 Runbooks + incident drill
 - `docs/runbooks/incident.md`: run stuck, agent offline, "too many open files", control plane 5xx, SQL paused/slow resume — symptoms, where to look, fix, rollback.
@@ -1021,6 +1024,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-039 | 2026-12-14 | Baseline = `Run.IsBaseline` with a filtered unique index on `ScenarioId` (one per scenario, enforced by SQL); marking clears the previous one in the same transaction. The comparison reads both runs' report summaries (ADR-035) and computes deltas with a pure `Breakpoint.Engine.Analysis.RunComparison` (unit-tested); regression = worse by > 10 % (error rate from 0: ≥ 0.1 %) | a `ScenarioBaseline` table; comparing raw seconds again; comparing only the whole run | the index makes "one baseline" a database fact; the summaries already hold every number compared, so a comparison is two cached reads; per-step deltas are what tells *which* endpoint got slower |
 | ADR-040 | 2026-12-14 | F-14 telemetry link: the target stores the App Insights **resource id** (validated shape), the server builds a portal Logs deep link (`AnalyticsBlade … AnalyticsShareLinkToQuery`, query gzip + base64, ISO time span) for `[start − 1 min, (end or now) + 1 min]`; served by its own endpoint, not inside the report | a free-form URL on the target; the link inside `RunReport`; App Insights REST API data inside Breakpoint | a free URL would let any user put an arbitrary link (phishing, `javascript:`) into reports; the id is all the portal needs. Outside the report, the shared view (F-15) never reveals the subscription id. Reading telemetry through the API would need credentials for someone else's resource; the portal uses the viewer's own access. The portal link format is not a documented contract (verify in prod, §24) |
 | ADR-041 | 2026-12-14 | F-15 share links: `bps_` + 256 random bits (base64url), SHA-256 stored with a unique index and looked up by hash; at most one active link per run (filtered unique index), a new link revokes the old one in the same transaction; only ended runs; revoke keeps the row (audit). Public endpoint answers an allow-list DTO (report, series, thresholds, name, origin, label, times) | storing the token to show it again; a signed (HMAC) token with no table; sharing live runs | a stolen database must not yield working links; revocation needs a row anyway, so signing saves nothing; a DTO built for the public view can't leak a field added to the owner's view later. Live sharing needs the hub to accept share tokens (Phase B, FR-07 AC1) |
+| ADR-042 | 2026-12-14 | Phase A operations use the telemetry that already exists (heartbeat requests, structured logs with stable properties, App Service metrics) instead of a custom `Meter`/`ActivitySource`; alerts are scripted with `az` (`scripts/ops/create-alerts.sh`). The agent-offline alert is edge-triggered (had heartbeats, then none for 5 min) with the nightly auto-shutdown suppressed; no availability test | custom metrics now; a level-triggered "no heartbeat for 5 min" alert; a standard availability test; Bicep for the alerts | the requests already carry every signal the MUST alerts need, at no extra ingestion; the VM is deallocated most of the day, so a level alert would email all night and teach me to ignore it; standard tests cost per execution while the health check is free; Bicep for all resources is planned after M5 (ADR-018), alerts move there with the rest |
 | ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
