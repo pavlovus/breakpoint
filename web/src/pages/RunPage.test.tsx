@@ -184,6 +184,44 @@ describe('RunPage', () => {
     )
   })
 
+  it('marks a completed run as its scenario\'s baseline', async () => {
+    const ended = { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Passed' }
+    const fetch = stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: ended },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: { ...report, verdict: 'Passed' } },
+      'GET /api/runs/r1/baseline': { status: 404 },
+      'POST /api/runs/r1/baseline': { status: 200, body: { ...ended, isBaseline: true } },
+    })
+
+    renderAt('/runs/r1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as baseline' }))
+
+    expect(await screen.findByText('Baseline of this scenario')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Mark as baseline' })).toBeNull()
+    expect(fetch.mock.calls.some(([url, init]) => url === '/api/runs/r1/baseline' && init?.method === 'POST')).toBe(true)
+  })
+
+  it('links an ended run to the comparison with its scenario\'s baseline', async () => {
+    stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: { ...baseRun, status: 'Cancelled', endedAt: '2026-12-13T10:01:00Z', verdict: 'Inconclusive' } },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: { ...report, status: 'Cancelled', verdict: 'Inconclusive' } },
+      '/api/runs/r1/baseline': { status: 200, body: { ...baseRun, id: 'b0', status: 'Completed', label: 'v1.2', isBaseline: true } },
+    })
+
+    renderAt('/runs/r1')
+
+    const link = await screen.findByRole('link', { name: /Compare with the baseline .*v1\.2/ })
+    expect(link.getAttribute('href')).toBe('/runs/b0/compare/r1')
+    // Only a completed run can become the baseline.
+    expect(screen.queryByRole('button', { name: 'Mark as baseline' })).toBeNull()
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,
