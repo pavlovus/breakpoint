@@ -30,6 +30,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
+    public DbSet<CiToken> CiTokens => Set<CiToken>();
+
     /// <summary>
     /// Read by the query filters on every query. EF Core parameterizes a DbContext member, so the
     /// compiled model is shared while each context instance filters by its own caller.
@@ -51,6 +53,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
         builder.Entity<Run>().HasQueryFilter(OwnerFilter, r => r.Project.OwnerId == CurrentUserId);
         builder.Entity<RunSecond>().HasQueryFilter(OwnerFilter, s => s.Run.Project.OwnerId == CurrentUserId);
         builder.Entity<RunSummary>().HasQueryFilter(OwnerFilter, s => s.Run.Project.OwnerId == CurrentUserId);
+        builder.Entity<CiToken>().HasQueryFilter(OwnerFilter, t => t.Project.OwnerId == CurrentUserId);
         // Agents and audit entries have no owner: only admin and agent endpoints touch them.
     }
 }
