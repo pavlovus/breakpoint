@@ -1,6 +1,14 @@
-# Breakpoint CI/CD (FULL_CONTEXT §15). PR → Build only; main → Build, Deploy, DeployAgent.
-# Environment "agents" holds the VM vm-bp-agent-01. M5 adds PerfGate.
+# Breakpoint CI/CD (FULL_CONTEXT §15). PR → Build only; main → Build, Deploy, DeployAgent, PerfGate.
+# Set in Azure DevOps (not here): BreakpointCiToken (secret, a CI token of the project with the gate scenario)
+# and PerfGateScenarioId (the "Slowshop smoke" scenario). Environment "agents" holds the VM vm-bp-agent-01.
 
+parameters:
+  # The gate demo (FR-10 AC5, ADR-038): every Deploy writes this to Slowshop's Demo__Regression, so a run with the
+  # box ticked makes the gate fail and the next ordinary run switches the regression off again.
+  - name: slowshopRegression
+    displayName: Switch on Slowshop's demo regression (the performance gate should fail)
+    type: boolean
+    default: false
 
 trigger:
   branches:
@@ -96,7 +104,8 @@ stages:
               mkdir -p $(Build.ArtifactStagingDirectory)/drop/vm
               tar -czf $(Build.ArtifactStagingDirectory)/drop/agent.tar.gz -C $(Build.ArtifactStagingDirectory)/agent .
               cp deploy/vm/deploy.sh deploy/vm/rollback.sh $(Build.ArtifactStagingDirectory)/drop/vm/
-            displayName: Package agent
+              cp scripts/perf-gate.sh $(Build.ArtifactStagingDirectory)/drop/
+            displayName: Package agent and gate script
           - task: ArchiveFiles@2
             displayName: Zip API
             inputs:
@@ -178,6 +187,7 @@ stages:
                     appName: $(slowshopAppName)
                     package: $(Pipeline.Workspace)/drop/slowshop.zip
                     startUpCommand: dotnet Slowshop.Api.dll
+                    appSettings: -Demo__Regression ${{ parameters.slowshopRegression }}
 
                 - script: |
                     set -uo pipefail
@@ -235,3 +245,37 @@ stages:
                     sudo /opt/breakpoint-agent/bin/deploy.sh "$drop/agent.tar.gz" "$(Build.BuildId)"
                   displayName: deploy.sh
 
+  - stage: PerfGate
+    dependsOn: DeployAgent
+    jobs:
+      - job: PerfGate
+        displayName: Slowshop smoke scenario must meet its thresholds
+        pool:
+          vmImage: ubuntu-latest
+        # The scenario plans 2 min; the script waits at most planned + 3 min, then cancels the run.
+        timeoutInMinutes: 15
+        steps:
+          - checkout: none
+          - download: current
+            artifact: drop
+            patterns: perf-gate.sh
+          # Deploy just restarted Slowshop: its first requests pay for JIT and EF query compilation, and the free
+          # serverless database may still be waking up. Measure the app, not its cold start.
+          - script: |
+              set -uo pipefail
+              base="https://$(slowshopAppName).azurewebsites.net"
+              for attempt in $(seq 1 12); do
+                status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$base/health/ready")
+                echo "$base/health/ready → $status (attempt $attempt)"
+                [ "$status" = "200" ] && break
+                sleep 10
+              done
+              for page in $(seq 1 30); do curl -s -o /dev/null --max-time 10 "$base/api/products?page=$page"; done
+              echo "warm-up done"
+            displayName: Warm up Slowshop
+          - script: bash "$(Pipeline.Workspace)/drop/perf-gate.sh" "$(PerfGateScenarioId)" "$(Build.SourceVersion)"
+            displayName: Performance gate
+            env:
+              BREAKPOINT_URL: https://$(apiAppName).azurewebsites.net
+              # Secret variables reach a script only when mapped explicitly.
+              BREAKPOINT_CI_TOKEN: $(BreakpointCiToken)
