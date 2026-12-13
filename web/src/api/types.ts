@@ -255,3 +255,27 @@ export interface RunComparison {
   overall: MetricChange[]
   steps: StepChange[]
 }
+
+/** F-15: the answer to creating a share link; the token is shown this once. */
+export interface ShareLinkCreated {
+  token: string
+  url: string
+  createdAt: string
+}
+
+/** F-15: what anyone with the link sees (ADR-041): an allow-list, nothing of the scenario but its name and thresholds. */
+export interface SharedRun {
+  scenarioName: string
+  targetOrigin: string
+  label: string | null
+  status: RunStatus
+  verdict: RunVerdict | null
+  queuedAt: string
+  startedAt: string | null
+  endedAt: string | null
+  plannedDurationSeconds: number
+  peakVirtualUsers: number
+  thresholds: ScenarioThresholds | null
+  report: RunReport
+  series: RunPoint[]
+}

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useBaseline, useCancelRun, useMarkBaseline, useRun, useRunReport, useRunScenario, useRunSeries, useTelemetryLink } from '../api/hooks'
-import type { Run, ScenarioDefinition, StepPoint } from '../api/types'
+import { useBaseline, useCancelRun, useCreateShareLink, useMarkBaseline, useRevokeShareLink, useRun, useRunReport, useRunScenario, useRunSeries, useShareLink, useTelemetryLink } from '../api/hooks'
+import type { Run, ScenarioDefinition, ShareLinkCreated, StepPoint } from '../api/types'
 import { errorMessage, formatDateTime, formatMs } from '../components/format'
-import { Alert, Button, Card, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
+import { Alert, Button, Card, CopyButton, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
 import { elapsedSeconds, endReason, isActive } from '../runs/status'
@@ -37,6 +37,7 @@ function RunView({ run }: { run: Run }) {
       <RunHeader run={run} />
       {!active ? <BaselineBar run={run} /> : null}
       {!active && run.startedAt ? <TelemetryLink run={run} /> : null}
+      {!active ? <ShareBar runId={run.id} /> : null}
       {run.status === 'Queued' ? <Alert tone="info">Waiting for a load agent to pick up the run…</Alert> : null}
       {run.status === 'Assigned' ? <Alert tone="info">The load agent is starting the run…</Alert> : null}
 
@@ -154,6 +155,66 @@ function TelemetryLink({ run }: { run: Run }) {
     <a href={url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-medium text-orange-700 underline-offset-2 hover:underline">
       Open target telemetry (App Insights) ↗
     </a>
+  )
+}
+
+/** FR-08 AC5 (F-15): a read-only link anyone can open. The token exists only in the answer that created it. */
+function ShareBar({ runId }: { runId: string }) {
+  const link = useShareLink(runId, true)
+  const create = useCreateShareLink(runId)
+  const revoke = useRevokeShareLink(runId)
+  const [created, setCreated] = useState<ShareLinkCreated | null>(null)
+  const active = link.data ?? null
+  const fresh = created && active?.createdAt === created.createdAt ? created : null
+  // Until the answer arrives, "Not shared." could be wrong; an error leaves the run page as it was.
+  if (link.isPending || link.isError) return null
+
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-slate-600">
+          {active ? `Shared: a read-only link is active since ${formatDateTime(active.createdAt)}.` : 'Not shared.'}
+        </span>
+        <Button
+          variant="secondary"
+          disabled={create.isPending}
+          onClick={() => {
+            if (!active || window.confirm('A new link replaces the current one, which stops working. Continue?')) {
+              create.mutate(undefined, { onSuccess: setCreated })
+            }
+          }}
+        >
+          {active ? 'New share link' : 'Create share link'}
+        </Button>
+        {active ? (
+          <Button
+            variant="ghost"
+            disabled={revoke.isPending}
+            onClick={() => {
+              if (window.confirm('Revoke the link? Anyone who has it loses access at once.')) {
+                revoke.mutate(undefined, { onSuccess: () => setCreated(null) })
+              }
+            }}
+          >
+            Revoke link
+          </Button>
+        ) : null}
+      </div>
+      {fresh ? (
+        <div className="space-y-1 rounded-md border border-slate-200 bg-white px-4 py-3">
+          <div className="flex items-center gap-2">
+            <code className="flex-1 overflow-x-auto rounded bg-slate-100 px-2 py-1 font-mono text-xs">{fresh.url}</code>
+            <CopyButton text={fresh.url} label="Copy link" />
+          </div>
+          <p className="text-xs text-slate-500">
+            Copy it now: it is shown only once. Anyone with it sees this report without signing in (numbers, charts, step names and
+            paths), never request headers or bodies.
+          </p>
+        </div>
+      ) : null}
+      {create.isError ? <Alert>{errorMessage(create.error)}</Alert> : null}
+      {revoke.isError ? <Alert>{errorMessage(revoke.error)}</Alert> : null}
+    </div>
   )
 }
 

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiFetch, deleteJson, postJson, putJson } from './client'
 import { mergePoints } from '../runs/live'
 import { isActive } from '../runs/status'
-import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
+import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, SharedRun, ShareLinkCreated, Target } from './types'
 
 /** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
 export const ACTIVE_RUN_POLL_MS = 5000
@@ -26,6 +26,8 @@ export const keys = {
   ciTokens: (projectId: string) => ['projects', projectId, 'ci-tokens'] as const,
   runBaseline: (id: string) => ['runs', id, 'baseline'] as const,
   runTelemetry: (id: string) => ['runs', id, 'telemetry'] as const,
+  runShare: (id: string) => ['runs', id, 'share'] as const,
+  shared: (token: string) => ['shared', token] as const,
   comparison: (baselineId: string, currentId: string) => ['comparisons', baselineId, currentId] as const,
 }
 
@@ -263,3 +265,39 @@ export const useComparison = (baselineId: string, currentId: string) =>
     queryKey: keys.comparison(baselineId, currentId),
     queryFn: () => apiFetch<RunComparison>(`/api/runs/${baselineId}/compare/${currentId}`),
   })
+
+/** F-15: when the run's active share link was created; null when it has none. */
+export const useShareLink = (runId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.runShare(runId),
+    queryFn: async () => {
+      try {
+        return await apiFetch<{ createdAt: string }>(`/api/runs/${runId}/share`)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+    enabled,
+  })
+
+/** F-15: a new link replaces the active one, whose token stops working. */
+export function useCreateShareLink(runId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => postJson<ShareLinkCreated>(`/api/runs/${runId}/share`),
+    onSuccess: (created) => client.setQueryData(keys.runShare(runId), { createdAt: created.createdAt }),
+  })
+}
+
+export function useRevokeShareLink(runId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => deleteJson(`/api/runs/${runId}/share`),
+    onSuccess: () => client.setQueryData(keys.runShare(runId), null),
+  })
+}
+
+/** F-15: the public, read-only view; no session needed. */
+export const useSharedRun = (token: string) =>
+  useQuery({ queryKey: keys.shared(token), queryFn: () => apiFetch<SharedRun>(`/api/shared/${encodeURIComponent(token)}`), retry: false })
