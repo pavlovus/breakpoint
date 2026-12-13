@@ -222,6 +222,25 @@ describe('RunPage', () => {
     expect(screen.queryByRole('button', { name: 'Mark as baseline' })).toBeNull()
   })
 
+  it('links an ended run to its target telemetry when the target has App Insights set', async () => {
+    const portal = 'https://portal.azure.com/#blade/Microsoft_OperationsManagementSuite_Workspace/AnalyticsBlade/x'
+    stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Passed' } },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: { ...report, verdict: 'Passed' } },
+      '/api/runs/r1/telemetry': { status: 200, body: { url: portal } },
+    })
+
+    renderAt('/runs/r1')
+
+    const link = await screen.findByRole('link', { name: /Open target telemetry/ })
+    expect(link.getAttribute('href')).toBe(portal)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,
