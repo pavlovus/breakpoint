@@ -239,6 +239,39 @@ public sealed class CiRunsTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
     }
 
+    [Fact]
+    public async Task A_pipeline_can_cancel_its_own_runs_only()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (ci, token) = await TokenAsync(h);
+        var (otherCi, _) = await TokenAsync(h, projectId: await TargetsTests.CreateProjectAsync(h.User));
+        using var _ci = ci;
+        using var _other = otherCi;
+        var agent = await h.RegisterAgentAsync();
+        var running = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        await agent.NextJobAsync();
+        (await agent.StartedAsync(running.RunId)).EnsureSuccessStatusCode();
+
+        var foreign = await otherCi.PostAsync($"/api/ci/runs/{running.RunId}/cancel", null, Ct);
+        var requested = await ci.PostAsync($"/api/ci/runs/{running.RunId}/cancel", null, Ct);
+        var keepGoing = await agent.ContinueAsync(await agent.MetricsAsync(running.RunId, 0, RunHarness.Second(0)));
+        (await agent.FinishedAsync(running.RunId, RunEndReason.Cancelled)).EnsureSuccessStatusCode();
+        var ended = await PollAsync(ci, running.RunId);
+        var again = await ci.PostAsync($"/api/ci/runs/{running.RunId}/cancel", null, Ct);
+        var queued = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        var cancelledAtOnce = await ReadAsync(await ci.PostAsync($"/api/ci/runs/{queued.RunId}/cancel", null, Ct));
+        var audit = await h.WithDbAsync(db => db.AuditEntries.FirstAsync(a => a.EntityId == running.RunId.ToString() && a.Action == "run.cancel", Ct));
+
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        Assert.False(keepGoing); // the agent learns it from its next metrics answer
+        Assert.Equal(("Cancelled", "Inconclusive"), (ended.Status, ended.Verdict));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal("Cancelled", cancelledAtOnce.Status);
+        Assert.Equal(h.UserAccount.Id, audit.UserId);
+        Assert.Contains($"\"ciTokenId\":\"{token.CiToken.Id}\"", audit.Details, StringComparison.Ordinal);
+    }
+
     private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed);
 
     private sealed record SummaryDto(
