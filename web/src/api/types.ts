@@ -192,3 +192,20 @@ export interface RunReport {
     } | null
   }
 }
+
+/** A project's CI token (FR-10 AC1). The token itself is only in {@link CiTokenCreated}, once. */
+export interface CiToken {
+  id: string
+  projectId: string
+  name: string
+  /** The 12 hex characters after "bp_": how tokens are told apart; not secret. */
+  prefix: string
+  createdAt: string
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
+export interface CiTokenCreated {
+  ciToken: CiToken
+  token: string
+}

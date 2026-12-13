@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, deleteJson, postJson, putJson } from './client'
 import { mergePoints } from '../runs/live'
 import { isActive } from '../runs/status'
-import type { Project, Run, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
+import type { CiToken, CiTokenCreated, Project, Run, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, Target } from './types'
 
 /** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
 export const ACTIVE_RUN_POLL_MS = 5000
@@ -23,6 +23,7 @@ export const keys = {
   runScenario: (id: string) => ['runs', id, 'scenario'] as const,
   runSeries: (id: string) => ['runs', id, 'series'] as const,
   runReport: (id: string) => ['runs', id, 'report'] as const,
+  ciTokens: (projectId: string) => ['projects', projectId, 'ci-tokens'] as const,
 }
 
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: () => apiFetch<Project[]>('/api/projects') })
@@ -180,5 +181,24 @@ export function useCancelRun(id: string) {
       client.setQueryData(keys.run(id), run)
       return client.invalidateQueries({ queryKey: keys.projectRuns(run.projectId) })
     },
+  })
+}
+
+export const useCiTokens = (projectId: string) =>
+  useQuery({ queryKey: keys.ciTokens(projectId), queryFn: () => apiFetch<CiToken[]>(`/api/projects/${projectId}/ci-tokens`) })
+
+export function useCreateCiToken(projectId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => postJson<CiTokenCreated>(`/api/projects/${projectId}/ci-tokens`, { name }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.ciTokens(projectId) }),
+  })
+}
+
+export function useRevokeCiToken(projectId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteJson(`/api/ci-tokens/${id}`),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.ciTokens(projectId) }),
   })
 }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { useCreateScenario, useCreateTarget, useProject, useRuns, useScenarios, useTargets } from '../api/hooks'
+import { CiTokensTab } from '../ci/CiTokensTab'
 import { errorMessage, formatDateTime } from '../components/format'
 import { Alert, Button, Card, inputClass, QueryState, RunStatusBadge, TargetStatusBadge, VerdictBadge } from '../components/ui'
 import { elapsedSeconds } from '../runs/status'
@@ -48,7 +49,7 @@ export function ProjectPage() {
           {tab === 'targets' ? <TargetsTab projectId={id} /> : null}
           {tab === 'scenarios' ? <ScenariosTab projectId={id} /> : null}
           {tab === 'runs' ? <RunsTab projectId={id} /> : null}
-          {tab === 'ci' ? <p className="text-sm text-slate-600">CI tokens for the pipeline performance gate are coming soon.</p> : null}
+          {tab === 'ci' ? <CiTokensTab projectId={id} /> : null}
         </>
       ) : null}
     </div>
