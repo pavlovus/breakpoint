@@ -371,13 +371,13 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   Slowshop.Api.IntegrationTests/  # endpoints, regression parity (same data, only slower), verification file
   # Test projects are created together with their first test (Engine.Tests in M2, Agent.Tests in M3).
 /pipelines
-  azure-pipelines.yml  templates/perf-gate.yml
+  azure-pipelines.yml             # Build → Deploy → DeployAgent → PerfGate (one file; the gate is one script step)
 /deploy/vm
   cloud-init.yaml  bootstrap.sh  breakpoint-agent.service  breakpoint-agent-guard.service  egress-guard.nft
   99-breakpoint-sysctl.conf  10-breakpoint-sshd.conf  99-breakpoint-journald.conf  deploy.sh  rollback.sh  test-deploy.sh
   (no limits.conf: PAM limits don't apply to systemd services; LimitNOFILE is in the unit)
 /scripts
-  perf-gate.sh  sql/grant-managed-identity.sql
+  perf-gate.sh  publish-agent.sh  sql/grant-managed-identity.sql
 /infra                            # Bicep mirroring the real resources (after M5, ADR-018)
 /docs
   adr/  runbooks/  kql/  postmortems/  architecture.md  slowshop-bottlenecks.md  load-model.md
@@ -754,7 +754,7 @@ Triggers: PR → `Build` only; `main` → all stages.
    - `dotnet restore/build -c Release` (warnings as errors), `dotnet test` (unit + integration; Testcontainers needs Docker — available on hosted Ubuntu agents), publish test results + coverage
    - `npm ci`, `lint`, `typecheck`, `test`, `build` → copy to `Breakpoint.Api/wwwroot`
    - `dotnet list package --vulnerable --include-transitive`, `npm audit --audit-level=high`
-   - `dotnet publish` Api, Agent (`-r linux-x64`), Slowshop; `dotnet ef migrations bundle` for both DBs
+   - `dotnet publish` Api, Agent (framework-dependent and portable, no RID: §14.2 item 3), Slowshop; `dotnet ef migrations bundle` for both DBs
    - Artifacts: `api.zip`, `agent.tar.gz`, `slowshop.zip`, `efbundle-breakpoint`, `efbundle-slowshop`, `deploy/vm/*`, `scripts/perf-gate.sh`
 2. **Deploy** (deployment job, environment `production`, approval)
    - run both migration bundles; deploy `api.zip` → `app-breakpoint-pv7002`, `slowshop.zip` → `app-slowshop-pv7002` (`AzureWebApp@1`)
@@ -900,7 +900,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M2 Accounts/targets/scenarios | ✅ | 2026-12-12: T2.1–T2.4 done; 190 .NET + 34 web tests green. Prod: bootstrap admin logged in (password setting removed), Slowshop target verified via Key Vault-referenced token, scenario "Slowshop smoke" saved (`GET /api/products?page=1`, 30 s → 10 VUs, 90 s → 60 VUs, p95 < 500 ms, errors < 1 %; reused by PerfGate in M5), auth cookies survive an app restart |
 | M3 Engine + agent + lifecycle | ✅ | 2026-12-12: T3.1–T3.4 done; 320 .NET + 34 web tests green (incl. real agent ↔ real control plane end to end; deploy/rollback tested in a container). Prod: deployed by the pipeline; VM bootstrapped (`deploy/vm/bootstrap.sh`), agent `vm-bp-agent-01` registered and deployed manually (`deploy.sh`); DoD met: the "Slowshop smoke" run executed on the VM with per-second rows, cancel → `Cancelled`, a killed agent → `Failed(AgentLost)` by the watchdog. Still open: agent memory at cap load (§24) |
 | M4 Live view + report | ✅ | 2026-12-13: T4.1–T4.3 done; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Prod: deployed by the pipeline (migration `AddRunSummaries`); SignalR runs over WebSockets through App Service B1 (101, `RunPoint` every second, status changes without a reload); DoD met: a ramp run against Slowshop `/api/products/search?q=bamboo` (360 s → 200 VUs, think time 1 s, p95 < 500 ms, errors ≤ 1 %) broke at ~90 s (~50 VUs) into request timeouts, the report shows the capacity point, and its totals (requests, errors, seconds, peak VUs) match the chart data. For the demo: 300 s → 80 VUs puts the break mid-run instead of spending most of it on timeouts |
-| M5 CI gate + polish + ops | ☐ | |
+| M5 CI gate + polish + ops | 🔶 | 2026-12-14: **T5.1 code done** — CI tokens (table, create/list/revoke + UI tab), CI scheme (owner narrowed to one project), `/api/ci/runs` start/poll/cancel, `scripts/perf-gate.sh` (tested as a process against the real response records), pipeline stages `DeployAgent` (VM start + Environment `agents`) and `PerfGate`, parameter `slowshopRegression`; runbook `docs/runbooks/perf-gate.md`; 404 .NET + 52 web tests green. **Left for production:** register the VM in Environment `agents`, set `BreakpointCiToken`/`PerfGateScenarioId`, push, then demo fail/pass (FR-10 AC5) |
 | Phase B items | ☐ | |
 
 ### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
