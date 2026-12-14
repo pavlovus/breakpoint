@@ -8,13 +8,15 @@ import type { RunStatus, RunVerdict, TargetStatus } from '../api/types'
  * primary = the usual "do it" (ink); signal = the one action that sends load (Start run), so orange keeps meaning
  * "this is about the breakpoint" (ADR-044).
  */
-type Variant = 'primary' | 'signal' | 'secondary' | 'danger' | 'ghost'
+type Variant = 'primary' | 'signal' | 'secondary' | 'danger' | 'destructive' | 'ghost'
 
 const variants: Record<Variant, string> = {
   primary: 'bg-ink text-surface shadow-sm hover:bg-ink-soft disabled:bg-ink/35',
   signal: 'bg-signal text-white shadow-sm shadow-signal/25 hover:bg-signal-strong disabled:bg-signal/40 disabled:shadow-none',
   secondary: 'border border-rule bg-surface text-ink shadow-xs hover:border-faint/70 hover:bg-sunken disabled:text-faint',
   danger: 'border border-fail/25 bg-surface text-fail hover:border-fail/45 hover:bg-fail-soft disabled:text-fail/45',
+  // The confirmed form of a danger action: solid, so the second click is a deliberate one.
+  destructive: 'bg-fail text-white shadow-sm hover:bg-fail/85 disabled:bg-fail/45',
   ghost: 'text-muted hover:bg-ink/[0.06] hover:text-ink disabled:text-faint',
 }
 
