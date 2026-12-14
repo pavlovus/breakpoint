@@ -131,6 +131,8 @@
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
   --animate-fill: fill 900ms var(--ease-out-quart) both;
   --animate-live: live 1.8s ease-out infinite;
+  --animate-draw: draw 1.8s var(--ease-out-quart) 0.2s both;
+  --animate-pop: pop 520ms var(--ease-snap) both;
 
   @keyframes rise {
     from {
@@ -155,6 +157,24 @@
   @keyframes fill {
     from {
       transform: scaleX(0);
+    }
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes pop {
+    0% {
+      opacity: 0;
+      transform: scale(0.2);
+    }
+    70% {
+      opacity: 1;
+      transform: scale(1.15);
     }
   }
   @keyframes live {
