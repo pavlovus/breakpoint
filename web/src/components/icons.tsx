@@ -54,8 +54,8 @@ export const SignOutIcon = (p: P) => <Icon {...p}><path d="M9.5 3H4a1 1 0 0 0-1 
 export function BrandMark({ className = '' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden focusable={false}>
-      <path d="M2.5 18.5 12 15.5c3 -1 5.2 -5 8.5 -12" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="12.4" cy="15.4" r="2.9" fill="var(--signal)" stroke="var(--paper)" strokeWidth={1.4} />
+      <path d="M3 18.5 12.5 16 20.5 4" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="12.5" cy="16" r="3" fill="var(--signal)" />
     </svg>
   )
 }
