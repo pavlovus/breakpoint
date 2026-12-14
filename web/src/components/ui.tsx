@@ -1,7 +1,7 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { errorMessage } from './format'
-import { AlertIcon, ArrowLeftIcon, CheckIcon, CopyIcon, CrossIcon, DashIcon, InfoIcon } from './icons'
+import { AlertIcon, ArrowLeftIcon, CheckIcon, ChevronRightIcon, CopyIcon, CrossIcon, DashIcon, InfoIcon } from './icons'
 import type { RunStatus, RunVerdict, TargetStatus } from '../api/types'
 
 /**
@@ -208,4 +208,27 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
 /** Empty lists say what to do next, in one line, inside the space the list will take. */
 export function EmptyState({ children }: { children: ReactNode }) {
   return <p className="rounded-xl border border-dashed border-rule px-5 py-8 text-center text-sm text-muted">{children}</p>
+}
+
+/** The page's one big heading: wide Archivo, so it reads as a title even next to wide numbers. */
+export const pageTitleClass = 'text-[1.75rem] leading-tight font-semibold tracking-tight text-ink font-stretch-semi-expanded'
+
+/** A list of links (projects, targets, scenarios): one bordered block, rows that light up and point onward. */
+export function LinkList({ children }: { children: ReactNode }) {
+  return <ul className="overflow-hidden rounded-xl border border-rule bg-surface">{children}</ul>
+}
+
+export function LinkRow({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <li className="border-b border-rule-soft last:border-0">
+      <Link
+        to={to}
+        viewTransition
+        className="group flex items-center gap-4 px-5 py-3.5 transition-colors duration-150 hover:bg-sunken/70 focus-visible:-outline-offset-2"
+      >
+        <span className="flex min-w-0 flex-1 items-center justify-between gap-4">{children}</span>
+        <ChevronRightIcon className="shrink-0 text-faint transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:text-ink" />
+      </Link>
+    </li>
+  )
 }
