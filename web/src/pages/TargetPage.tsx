@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router'
 import { useDeleteTarget, useSetAppInsights, useTarget, useVerifyTarget } from '../api/hooks'
 import { ApiError } from '../api/client'
 import type { Target } from '../api/types'
 import { errorMessage, formatDateTime } from '../components/format'
-import { Alert, Button, Card, CopyButton, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
+import { CheckIcon, TrashIcon } from '../components/icons'
+import { Alert, BackLink, Button, Card, CopyButton, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
 
 /** FR-03 AC7: exact instructions, a "Verify now" button and a readable reason when it fails. */
 export function TargetPage() {
@@ -20,45 +21,41 @@ export function TargetPage() {
       <QueryState isPending={target.isPending} error={target.error} />
       {t ? (
         <>
-          <div>
-            <Link to={`/projects/${t.projectId}`} className="text-sm text-slate-500 hover:text-slate-800">← Project</Link>
-            <div className="mt-1 flex items-center gap-3">
-              <h1 className="font-mono text-xl font-semibold">{t.origin}</h1>
+          <header className="animate-rise">
+            <BackLink to={`/projects/${t.projectId}`}>Project</BackLink>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <h1 className="min-w-0 font-mono text-xl font-semibold tracking-tight break-all text-ink sm:text-2xl">{t.origin}</h1>
               <TargetStatusBadge status={t.status} />
             </div>
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-2 max-w-2xl text-sm text-muted">
               {t.status === 'Verified'
                 ? `Verified ${formatDateTime(t.verifiedAt)}, valid until ${formatDateTime(t.verificationExpiresAt)}. Breakpoint re-checks the file before every run.`
                 : t.status === 'Expired'
                   ? 'The verification has expired. Verify again to run tests.'
                   : 'Prove you control this origin before Breakpoint sends it any traffic.'}
             </p>
-          </div>
+          </header>
 
-          <Card className="space-y-4">
-            <h2 className="font-semibold">Ownership verification</h2>
-            <ol className="list-decimal space-y-3 pl-5 text-sm text-slate-700">
-              <li>
+          <Card className="space-y-5">
+            <h2 className="text-[15px] font-semibold text-ink">Ownership verification</h2>
+            {/* Three steps in order: a numbered rail that joins them. */}
+            <ol className="space-y-0 text-sm text-ink-soft">
+              <VerifyStep n={1}>
                 Publish a plain-text file at
-                <div className="mt-1 flex items-center gap-2">
-                  <code className="flex-1 overflow-x-auto rounded bg-slate-100 px-2 py-1 font-mono text-xs">{t.verification.fileUrl}</code>
-                  <CopyButton text={t.verification.fileUrl} label="Copy file URL" />
-                </div>
-              </li>
-              <li>
+                <CodeLine text={t.verification.fileUrl} label="Copy file URL" />
+              </VerifyStep>
+              <VerifyStep n={2}>
                 with this content:
-                <div className="mt-1 flex items-center gap-2">
-                  <code className="flex-1 overflow-x-auto rounded bg-slate-100 px-2 py-1 font-mono text-xs">{t.verification.fileContent}</code>
-                  <CopyButton text={t.verification.fileContent} label="Copy token" />
-                </div>
-              </li>
-              <li>Serve it directly (no redirects), at most 1 KB. Then verify.</li>
+                <CodeLine text={t.verification.fileContent} label="Copy token" />
+              </VerifyStep>
+              <VerifyStep n={3} last>Serve it directly (no redirects), at most 1 KB. Then verify.</VerifyStep>
             </ol>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 border-t border-rule-soft pt-4">
               <Button disabled={verify.isPending} onClick={() => verify.mutate()}>
+                {verify.isPending ? <Spinner /> : <CheckIcon />}
                 {verify.isPending ? 'Verifying…' : 'Verify now'}
               </Button>
-              {t.lastVerificationAttemptAt ? <span className="text-xs text-slate-500">Last attempt {formatDateTime(t.lastVerificationAttemptAt)}</span> : null}
+              {t.lastVerificationAttemptAt ? <span className="text-xs text-muted">Last attempt {formatDateTime(t.lastVerificationAttemptAt)}</span> : null}
             </div>
             {verify.isError ? <Alert>{errorMessage(verify.error)}</Alert> : null}
             {t.lastVerificationError ? <Alert>Verification failed: {t.lastVerificationError}</Alert> : null}
@@ -67,7 +64,8 @@ export function TargetPage() {
 
           <AppInsightsCard key={t.appInsightsResourceId ?? ''} target={t} />
 
-          <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-6">
+            <p className="text-sm text-muted">A target that scenarios still use cannot be deleted.</p>
             <Button
               variant="danger"
               disabled={remove.isPending}
@@ -77,14 +75,39 @@ export function TargetPage() {
                 }
               }}
             >
+              <TrashIcon />
               Delete target
             </Button>
-            {remove.isError ? <div className="mt-3"><Alert>{errorMessage(remove.error)}</Alert></div> : null}
+            {remove.isError ? <div className="basis-full"><Alert>{errorMessage(remove.error)}</Alert></div> : null}
           </div>
         </>
       ) : null}
     </div>
   )
+}
+
+function VerifyStep({ n, last = false, children }: { n: number; last?: boolean; children: ReactNode }) {
+  return (
+    <li className="relative flex gap-4 pb-5 last:pb-0">
+      {last ? null : <span aria-hidden className="absolute top-8 bottom-1 left-[13px] w-px bg-rule" />}
+      <span aria-hidden className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-rule bg-surface text-xs font-semibold text-ink-soft tabular-nums">{n}</span>
+      <div className="min-w-0 flex-1 pt-1">{children}</div>
+    </li>
+  )
+}
+
+/** A value to paste somewhere else: monospace, scrolls rather than wraps, with its copy button. */
+function CodeLine({ text, label }: { text: string; label: string }) {
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-rule-soft bg-sunken px-3 py-2 font-mono text-xs whitespace-nowrap text-ink">{text}</code>
+      <CopyButton text={text} label={label} />
+    </div>
+  )
+}
+
+function Spinner() {
+  return <span aria-hidden className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" />
 }
 
 /** F-14: the target's own App Insights, so a run report can open its server-side telemetry for the run's window. */
@@ -96,17 +119,17 @@ function AppInsightsCard({ target }: { target: Target }) {
   const fieldError = save.error instanceof ApiError ? Object.values(save.error.problem.errors ?? {})[0]?.[0] : undefined
 
   return (
-    <Card className="space-y-3">
-      <h2 className="font-semibold">Target telemetry <span className="font-normal text-slate-500">(optional)</span></h2>
+    <Card className="space-y-4">
+      <h2 className="text-[15px] font-semibold text-ink">Target telemetry <span className="font-normal text-muted">(optional)</span></h2>
       <form
-        className="flex items-end gap-3"
+        className="flex flex-wrap items-start gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           save.mutate(value.trim() || null)
         }}
       >
-        <label className="flex-1 text-sm">
-          <span className="mb-1 block font-medium text-slate-700">App Insights resource ID</span>
+        <label className="min-w-64 flex-1 text-sm">
+          <span className="mb-1.5 block font-medium text-ink-soft">App Insights resource ID</span>
           <input
             className={`${inputClass} font-mono text-xs`}
             value={value}
@@ -114,14 +137,16 @@ function AppInsightsCard({ target }: { target: Target }) {
             placeholder="/subscriptions/…/resourceGroups/…/providers/microsoft.insights/components/…"
             onChange={(e) => setValue(e.target.value)}
           />
-          <span className="mt-1 block text-xs text-slate-500">
+          <span className="mt-1.5 block text-xs text-muted">
             From the component&apos;s Properties in the Azure portal. Run reports then link to its logs for the run&apos;s time window; the portal uses your own access.
           </span>
         </label>
-        <Button type="submit" disabled={!changed || save.isPending}>Save</Button>
-        {target.appInsightsResourceId ? (
-          <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => save.mutate(null)}>Remove</Button>
-        ) : null}
+        <div className="flex gap-2 sm:pt-[1.625rem]">
+          <Button type="submit" disabled={!changed || save.isPending}>Save</Button>
+          {target.appInsightsResourceId ? (
+            <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => save.mutate(null)}>Remove</Button>
+          ) : null}
+        </div>
       </form>
       {save.isError ? <Alert>{fieldError ?? errorMessage(save.error)}</Alert> : null}
     </Card>
