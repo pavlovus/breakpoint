@@ -100,7 +100,8 @@ log "run $RUN_ID queued: ${planned}s planned; report: $(jq -r '.reportUrl' <<<"$
 
 # --- wait for the verdict
 deadline=$(($(date +%s) + planned + EXTRA_SECONDS))
-last=""
+# The start answer's status (Queued): known even if the deadline comes before the first poll.
+last="$(jq -r '.status // empty' <<<"$BODY")"
 while :; do
   if (($(date +%s) >= deadline)); then
     error "no verdict ${EXTRA_SECONDS}s after the planned end (status: ${last:-unknown})"

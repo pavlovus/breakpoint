@@ -145,6 +145,21 @@ public sealed class PerfGateScriptTests
     }
 
     [Fact]
+    public async Task A_deadline_before_the_first_poll_still_gives_the_hint()
+    {
+        await using var api = await FakeCiApi.StartAsync();
+        api.PlannedDurationSeconds = 0;
+
+        // No time to poll: the status the script knows is the start answer's.
+        var result = await RunScriptAsync(api, extraSeconds: 0);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("(status: Queued)", result.Output, StringComparison.Ordinal);
+        Assert.Contains("no load agent took the run", result.Output, StringComparison.Ordinal);
+        Assert.Contains($"run {RunId} cancelled", result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_scenario_id_that_is_not_a_guid_is_refused_before_any_call()
     {
         await using var api = await FakeCiApi.StartAsync();
