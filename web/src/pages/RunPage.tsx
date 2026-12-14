@@ -201,7 +201,7 @@ function BaselineBar({ run }: { run: Run }) {
   return (
     <>
       {run.isBaseline ? (
-        <span className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-signal-soft px-3 text-sm font-medium text-signal-strong">
+        <span className="inline-flex h-9 items-center gap-1.5 px-1 text-sm font-medium text-ink">
           <FlagIcon />
           Baseline of this scenario
         </span>

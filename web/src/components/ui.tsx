@@ -109,7 +109,7 @@ const toneStyles: Record<Tone, string> = {
   fail: 'bg-fail-soft text-fail',
   warn: 'bg-warn-soft text-warn',
   live: 'bg-live-soft text-live',
-  accent: 'bg-signal-soft text-signal-strong',
+  accent: 'bg-ink text-paper',
 }
 
 /** A small status pill. The dot repeats the tone for readers who scan by colour; the text carries the meaning. */
