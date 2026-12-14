@@ -1,6 +1,7 @@
 import { Link, Outlet, useNavigate } from 'react-router'
 import { useMe } from '../auth/me'
 import { useLogout } from '../auth/session'
+import { BrandMark, SignOutIcon } from './icons'
 import { Button } from './ui'
 
 /** Header + page frame for every signed-in page. */
@@ -8,30 +9,51 @@ export function AppShell() {
   const me = useMe()
   const logout = useLogout()
   const navigate = useNavigate()
+  const name = me.data?.displayName ?? ''
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-          <Link to="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span aria-hidden className="inline-block h-3 w-3 rotate-45 bg-orange-600" />
+    <div className="min-h-screen bg-paper text-ink">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-lg bg-ink px-3 py-2 text-sm text-surface focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Skip to content
+      </a>
+      {/* Sticky and translucent: the page scrolls under it, so where you are stays one glance away. */}
+      <header className="sticky top-0 z-40 border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+          <Link to="/" viewTransition className="group flex items-center gap-2 rounded-md text-[15px] font-semibold tracking-tight font-stretch-semi-expanded">
+            <BrandMark className="h-6 w-6 text-ink transition-transform duration-300 ease-out group-hover:-rotate-6 group-hover:scale-110" />
             Breakpoint
           </Link>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-slate-600">{me.data?.displayName}</span>
+          <div className="flex items-center gap-2 text-sm">
+            {name ? (
+              <span className="flex items-center gap-2 pr-1 text-ink-soft">
+                <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full bg-ink text-[11px] font-semibold text-surface">
+                  {initials(name)}
+                </span>
+                <span className="hidden sm:inline">{name}</span>
+              </span>
+            ) : null}
             <Button
               variant="ghost"
               disabled={logout.isPending}
               onClick={() => logout.mutate(undefined, { onSuccess: () => navigate('/login', { replace: true }) })}
             >
+              <SignOutIcon />
               Sign out
             </Button>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-8">
+      <main id="main" className="mx-auto max-w-6xl px-6 pt-8 pb-20">
         <Outlet />
       </main>
     </div>
   )
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/)
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : '')).toUpperCase()
 }
