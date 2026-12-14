@@ -558,7 +558,7 @@ POST /api/agent/runs/{id}/finished { reason: Completed|Cancelled|Failed, error? 
 - All forms validated client-side with Zod **and** server-side (server wins).
 - Charts: threshold lines, capacity-point marker, consistent colors for p50/p95/p99; "Show numbers" table for accessibility.
 - No secrets rendered in shared views.
-- **Visual language (ADR-044):** cool "chart paper" neutrals with one signal colour (orange) kept for the breakpoint itself: brand mark, p95 limit, breach marker, focus ring, primary action. Pass/fail/warn colours only for verdicts. Archivo's width axis makes headings and key numbers wide, body text normal; monospace only for URLs, paths and tokens. Semantic colour tokens (CSS variables) with a dark theme that follows the system.
+- **Visual language (ADR-044):** cool "chart paper" neutrals with one signal colour (orange) kept for the breakpoint itself: brand mark, p95 limit, breach marker, focus ring, the active tab, and the one action that sends load ("Start run"). Other primary buttons are ink. Pass/fail/warn colours only for verdicts and for live numbers over a scenario's own threshold. Archivo's width axis makes headings and key numbers wide, body text normal; monospace only for URLs, paths and tokens. Semantic colour tokens (CSS variables) with a dark theme that follows the system.
 - **Motion answers actions:** page and tab transitions, press/hover/focus states, the report's verdict reveal; nothing moves on its own except live data and the live indicator. `prefers-reduced-motion` turns transitions off.
 
 ---
