@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
+import { BrandMark } from '../components/icons'
 import { useMe } from './me'
 
 /** Guards every page except /login: anonymous visitors are sent to /login (FR-01 AC5). */
@@ -7,13 +8,24 @@ export function RequireAuth() {
   const location = useLocation()
 
   if (me.isPending) {
-    return <p className="p-6 text-slate-500">Loading…</p>
+    // The app's first paint: the mark alone, breathing, for the moment the session check takes.
+    return (
+      <div role="status" className="grid min-h-dvh place-items-center">
+        <BrandMark className="h-9 w-9 animate-pulse text-ink" />
+        <span className="sr-only">Loading…</span>
+      </div>
+    )
   }
   if (me.isError) {
     return (
-      <p role="alert" className="p-6 text-red-700">
-        Breakpoint is not reachable right now. Try again in a minute.
-      </p>
+      <div className="grid min-h-dvh place-items-center px-6">
+        <div className="flex max-w-sm animate-rise flex-col items-center gap-4 text-center">
+          <BrandMark className="h-9 w-9 text-ink" />
+          <p role="alert" className="text-sm text-ink-soft">
+            Breakpoint is not reachable right now. Try again in a minute.
+          </p>
+        </div>
+      </div>
     )
   }
   if (me.data === null) {

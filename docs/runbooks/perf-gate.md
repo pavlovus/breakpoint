@@ -5,7 +5,7 @@ The `PerfGate` stage of `pipelines/azure-pipelines.yml` runs a scenario against 
 ## 1. One-time setup
 
 1. **CI token.** In Breakpoint, open the project with the "Slowshop smoke" scenario → **CI tokens** → name it "Azure DevOps" → **Create**. Copy the token: it is shown only once.
-2. **Scenario id.** Open the "Slowshop smoke" scenario. Its id is the last part of the URL (`/scenarios/<id>`).
+2. **Scenario id.** On the project page, click "Slowshop smoke" in the scenario list. Its id is the last part of the URL (`/scenarios/<id>`), not the project's id from `/projects/<id>`. Check the scenario first: 30 s → 10 VUs, 60 s → 60 VUs, p95 < 500 ms, errors < 1 %, and an empty **Expected status** in its step (ADR-043).
 3. **Pipeline variables.** Azure DevOps → Pipelines → the Breakpoint pipeline → Edit → **Variables**:
    - `BreakpointCiToken` = the token, with **Keep this value secret** ticked;
    - `PerfGateScenarioId` = the scenario id (not secret).
@@ -44,7 +44,8 @@ Every deploy writes the setting, so the regression can't stay on by accident.
 
 | Message | Cause | Fix |
 |---|---|---|
-| `BREAKPOINT_CI_TOKEN is not set` / `scenario id must be a GUID, got '$(PerfGateScenarioId)'` | a pipeline variable is missing | set it (§1) |
+| `BREAKPOINT_CI_TOKEN is not set`, or `PerfGateScenarioId: command not found` followed by `the scenario id must be a GUID, got ''` | a pipeline variable is missing: Azure DevOps leaves `$(Name)` in the inline script, and bash runs it as a command | set it (§1) |
+| `Check: FAIL ErrorRatePercent = 100` and the summary says `100 % of requests failed (mostly HTTP 200)` | a step of the scenario has an **Expected status** other than 200, so every normal answer counts as an error | clear the field (empty = any 2xx/3xx) and save the scenario |
 | `the CI token was refused (HTTP 401)` | token revoked or mistyped | create a new one (§1) |
 | `HTTP 404: Scenario not found.` | the scenario was deleted, or the token belongs to another project | check the id and the token's project |
 | `HTTP 409: Ownership re-check failed: …` | Slowshop no longer serves its verification file | check the `slowshop-verification-token` Key Vault reference (§13.6) and "Verify now" on the target |

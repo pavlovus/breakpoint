@@ -3,7 +3,8 @@ import { ApiError } from '../api/client'
 import { useSharedRun } from '../api/hooks'
 import type { SharedRun } from '../api/types'
 import { errorMessage, formatDateTime } from '../components/format'
-import { Alert, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
+import { BrandMark } from '../components/icons'
+import { Alert, Badge, Fact, pageTitleClass, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
 import { formatDuration } from '../scenarios/loadProfile'
@@ -14,20 +15,20 @@ export function SharedRunPage() {
   const shared = useSharedRun(token)
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-paper text-ink">
       {/* React hoists these into <head>: keep shared reports out of search engines, and the token out of Referer headers. */}
       <meta name="robots" content="noindex, nofollow" />
       <meta name="referrer" content="no-referrer" />
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-          <span className="flex items-center gap-2 font-semibold tracking-tight">
-            <span aria-hidden className="inline-block h-3 w-3 rotate-45 bg-orange-600" />
+      <header className="sticky top-0 z-40 border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+          <span className="flex items-center gap-2 text-[15px] font-semibold tracking-tight font-stretch-semi-expanded">
+            <BrandMark className="h-6 w-6" />
             Breakpoint
           </span>
-          <span className="text-sm text-slate-500">Shared report · read-only</span>
+          <Badge tone="neutral" dot={false}>Shared report, read-only</Badge>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-6 pt-8 pb-20">
         {shared.isPending ? <QueryState isPending error={null} /> : null}
         {shared.error ? (
           <Alert>
@@ -46,29 +47,41 @@ function SharedRunView({ run }: { run: SharedRun }) {
   const { report } = run
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold">{run.scenarioName}</h1>
-        <p className="font-mono text-xs text-slate-500">{run.targetOrigin}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-600">
-          <RunStatusBadge status={run.status} />
-          <VerdictBadge verdict={run.verdict} />
-          <span>{formatDateTime(run.startedAt ?? run.queuedAt)}</span>
-          <span aria-hidden>·</span>
-          <span>{formatDuration(run.plannedDurationSeconds)} planned, up to {run.peakVirtualUsers} virtual users</span>
-          {run.label ? <><span aria-hidden>·</span><span className="font-mono text-xs">{run.label}</span></> : null}
+      <header className="space-y-5">
+        <div className="min-w-0">
+          <div className="mb-2.5 flex flex-wrap items-center gap-2">
+            <RunStatusBadge status={run.status} />
+            <VerdictBadge verdict={run.verdict} />
+          </div>
+          <h1 className={pageTitleClass}>{run.scenarioName}</h1>
+          <p className="mt-1 truncate font-mono text-xs text-muted">{run.targetOrigin}</p>
         </div>
-      </div>
-      <ReportSection status={run.status} report={report} error={null} isPending={false} />
-      {run.series.length > 0 ? (
-        <section className="space-y-3" aria-label="Charts">
-          <RunCharts
-            points={run.series}
-            thresholds={run.thresholds}
-            plannedSeconds={run.plannedDurationSeconds}
-            markers={{ capacityPoint: report.summary.capacityPoint, firstBreach: report.summary.firstBreach }}
-          />
-        </section>
-      ) : null}
+        <dl className="flex flex-wrap gap-x-10 gap-y-3">
+          <Fact label="Ran">{formatDateTime(run.startedAt ?? run.queuedAt)}</Fact>
+          <Fact label="Planned">{formatDuration(run.plannedDurationSeconds)}</Fact>
+          <Fact label="Peak load">up to {run.peakVirtualUsers} virtual users</Fact>
+          {run.label ? <Fact label="Label"><span className="font-mono text-[13px]">{run.label}</span></Fact> : null}
+        </dl>
+      </header>
+      <ReportSection
+        status={run.status}
+        report={report}
+        error={null}
+        isPending={false}
+        charts={
+          run.series.length > 0 ? (
+            <section className="space-y-3 pt-1" aria-label="Charts">
+              <h2 className="text-[15px] font-semibold text-ink">Second by second</h2>
+              <RunCharts
+                points={run.series}
+                thresholds={run.thresholds}
+                plannedSeconds={run.plannedDurationSeconds}
+                markers={{ capacityPoint: report.summary.capacityPoint, firstBreach: report.summary.firstBreach }}
+              />
+            </section>
+          ) : null
+        }
+      />
     </>
   )
 }
