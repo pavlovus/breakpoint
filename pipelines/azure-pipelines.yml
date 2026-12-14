@@ -252,7 +252,7 @@ stages:
         displayName: Slowshop smoke scenario must meet its thresholds
         pool:
           vmImage: ubuntu-latest
-        # The scenario plans 2 min; the script waits at most planned + 3 min, then cancels the run.
+        # The scenario plans 90 s (ADR-043); the script waits at most planned + 3 min, then cancels the run.
         timeoutInMinutes: 15
         steps:
           - checkout: none
