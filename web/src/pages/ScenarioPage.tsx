@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useFieldArray, useForm, useWatch, type Control, type FieldErrors, type Path, type UseFormRegister } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { useDeleteScenario, useScenario, useStartRun, useTargets, useUpdateScenario } from '../api/hooks'
 import { errorMessage } from '../components/format'
-import { Alert, Button, Card, Field, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, PlayIcon, PlusIcon, TrashIcon } from '../components/icons'
+import { Alert, BackLink, Button, Card, Field, FieldMessage, inputClass, pageTitleClass, QueryState, TargetStatusBadge, textLinkClass } from '../components/ui'
 import { METHODS, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
 import { LoadProfileChart } from '../scenarios/LoadProfileChart'
 
@@ -69,25 +70,35 @@ function ScenarioEditor({ id }: { id: string }) {
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex-1">
-          <Link to={`/projects/${data.projectId}?tab=scenarios`} className="text-sm text-slate-500 hover:text-slate-800">← Scenarios</Link>
+      <BackLink to={`/projects/${data.projectId}?tab=scenarios`}>Scenarios</BackLink>
+      {/* Sticky under the app header: Save and Start stay in reach however long the scenario gets. */}
+      <div className="sticky top-14 z-30 -mx-6 flex flex-wrap items-start justify-between gap-4 bg-paper px-6 py-3">
+        <div className="min-w-64 flex-1">
           <input
             aria-label="Scenario name"
-            className="mt-1 block w-full border-0 bg-transparent p-0 text-2xl font-semibold focus:outline-none"
+            className={`-mx-2 block w-full rounded-lg border border-transparent bg-transparent px-2 py-0.5 outline-none transition-colors hover:border-rule focus:border-signal focus:bg-surface focus:ring-4 focus:ring-signal/15 ${pageTitleClass}`}
             aria-invalid={!!errors.name}
             {...register('name')}
           />
-          {errors.name ? <p className="text-xs text-red-700">{errors.name.message}</p> : null}
-          <p className="text-xs text-slate-500">Version {data.version}</p>
+          {errors.name ? <FieldMessage>{errors.name.message}</FieldMessage> : null}
+          <p className="mt-1 flex items-center gap-2 text-xs text-muted">
+            <span>Version {data.version}</span>
+            {formState.isDirty ? (
+              <span className="inline-flex animate-fade items-center gap-1.5 font-medium text-warn">
+                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warn" />
+                Unsaved changes
+              </span>
+            ) : null}
+          </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 pt-1">
           <Button
-            variant="secondary"
+            variant="signal"
             disabled={start.isPending || formState.isDirty || target?.status !== 'Verified'}
             title={formState.isDirty ? 'Save your changes first: a run uses the saved scenario.' : target?.status !== 'Verified' ? 'Verify the target first.' : undefined}
-            onClick={() => start.mutate(null, { onSuccess: (run) => navigate(`/runs/${run.id}`) })}
+            onClick={() => start.mutate(null, { onSuccess: (run) => navigate(`/runs/${run.id}`, { viewTransition: true }) })}
           >
+            <PlayIcon />
             {start.isPending ? 'Starting…' : 'Start run'}
           </Button>
           <Button type="submit" disabled={update.isPending || !formState.isDirty}>{update.isPending ? 'Saving…' : 'Save'}</Button>
@@ -100,7 +111,7 @@ function ScenarioEditor({ id }: { id: string }) {
           This scenario was changed elsewhere.{' '}
           <button
             type="button"
-            className="font-medium underline"
+            className="cursor-pointer font-medium underline underline-offset-2"
             onClick={() => void scenario.refetch().then((r) => { if (r.data) { reset(toForm(r.data.name, r.data.targetId, r.data.definition)); setConflict(false) } })}
           >
             Load the latest version
@@ -113,62 +124,62 @@ function ScenarioEditor({ id }: { id: string }) {
       {update.isSuccess && !formState.isDirty ? <Alert tone="success">Saved as version {data.version}.</Alert> : null}
 
       <Card className="space-y-3">
-        <h2 className="font-semibold">Target</h2>
-        <div className="flex items-center gap-3">
-          <select className={`${inputClass} max-w-md`} {...register('targetId')}>
+        <SectionTitle title="Target" />
+        <div className="flex flex-wrap items-center gap-3">
+          <select className={`${inputClass} max-w-md font-mono`} {...register('targetId')}>
             {targets.data?.map((t) => <option key={t.id} value={t.id}>{t.origin}</option>)}
           </select>
           {target ? <TargetStatusBadge status={target.status} /> : null}
-          {target && target.status !== 'Verified' ? <Link className="text-sm text-orange-700 underline" to={`/targets/${target.id}`}>Verify it before running</Link> : null}
+          {target && target.status !== 'Verified' ? <Link className={`text-sm ${textLinkClass}`} to={`/targets/${target.id}`} viewTransition>Verify it before running</Link> : null}
         </div>
-        {errors.targetId ? <p className="text-xs text-red-700">{errors.targetId.message}</p> : null}
+        {errors.targetId ? <FieldMessage>{errors.targetId.message}</FieldMessage> : null}
       </Card>
 
       <Card className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Steps <span className="font-normal text-slate-500">— each virtual user repeats them in order</span></h2>
-          <Button variant="secondary" disabled={steps.fields.length >= 10} onClick={() => steps.append(newStep())}>Add step</Button>
-        </div>
+        <SectionTitle title="Steps" hint="Each virtual user repeats them in order.">
+          <Button variant="secondary" disabled={steps.fields.length >= 10} onClick={() => steps.append(newStep())}><PlusIcon />Add step</Button>
+        </SectionTitle>
         <ArrayError errors={errors.definition?.steps} />
-        {steps.fields.map((field, index) => (
-          <StepEditor
-            key={field.id}
-            index={index}
-            count={steps.fields.length}
-            control={control}
-            register={register}
-            errors={errors}
-            onMove={(to) => steps.move(index, to)}
-            onRemove={() => steps.remove(index)}
-          />
-        ))}
+        <ol className="space-y-3">
+          {steps.fields.map((field, index) => (
+            <StepEditor
+              key={field.id}
+              index={index}
+              count={steps.fields.length}
+              control={control}
+              register={register}
+              errors={errors}
+              onMove={(to) => steps.move(index, to)}
+              onRemove={() => steps.remove(index)}
+            />
+          ))}
+        </ol>
       </Card>
 
       <Card className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Load profile</h2>
-          <Button variant="secondary" disabled={stages.fields.length >= 10} onClick={() => stages.append({ durationSeconds: 30, targetVirtualUsers: 10 })}>Add stage</Button>
-        </div>
+        <SectionTitle title="Load profile" hint="Virtual users ramp linearly from one stage's level to the next.">
+          <Button variant="secondary" disabled={stages.fields.length >= 10} onClick={() => stages.append({ durationSeconds: 30, targetVirtualUsers: 10 })}><PlusIcon />Add stage</Button>
+        </SectionTitle>
         <LoadProfileChart stages={watchedStages ?? []} />
         <ArrayError errors={errors.definition?.stages} />
         <table className="w-full text-sm">
-          <thead className="text-left text-xs text-slate-500">
-            <tr><th className="pb-1 font-medium">Stage</th><th className="pb-1 font-medium">Duration (s)</th><th className="pb-1 font-medium">Ramp to virtual users</th><th /></tr>
+          <thead className="text-left text-xs text-muted">
+            <tr><th className="w-14 pb-2 font-medium">Stage</th><th className="pb-2 font-medium">Duration (s)</th><th className="pb-2 pl-3 font-medium">Ramp to virtual users</th><th /></tr>
           </thead>
           <tbody>
             {stages.fields.map((field, index) => (
-              <tr key={field.id} className="align-top">
-                <td className="py-1 pr-3 text-slate-500">{index + 1}</td>
-                <td className="py-1 pr-3">
-                  <input type="number" aria-label={`Stage ${index + 1} duration`} className={inputClass} aria-invalid={!!errors.definition?.stages?.[index]?.durationSeconds} {...register(`definition.stages.${index}.durationSeconds`, { valueAsNumber: true })} />
+              <tr key={field.id} className="animate-rise align-top">
+                <td className="py-1.5 pr-3"><StepNumber n={index + 1} /></td>
+                <td className="py-1.5">
+                  <input type="number" aria-label={`Stage ${index + 1} duration`} className={`${inputClass} tabular-nums`} aria-invalid={!!errors.definition?.stages?.[index]?.durationSeconds} {...register(`definition.stages.${index}.durationSeconds`, { valueAsNumber: true })} />
                   <FieldError message={errors.definition?.stages?.[index]?.durationSeconds?.message} />
                 </td>
-                <td className="py-1 pr-3">
-                  <input type="number" aria-label={`Stage ${index + 1} virtual users`} className={inputClass} aria-invalid={!!errors.definition?.stages?.[index]?.targetVirtualUsers} {...register(`definition.stages.${index}.targetVirtualUsers`, { valueAsNumber: true })} />
+                <td className="py-1.5 pl-3">
+                  <input type="number" aria-label={`Stage ${index + 1} virtual users`} className={`${inputClass} tabular-nums`} aria-invalid={!!errors.definition?.stages?.[index]?.targetVirtualUsers} {...register(`definition.stages.${index}.targetVirtualUsers`, { valueAsNumber: true })} />
                   <FieldError message={errors.definition?.stages?.[index]?.targetVirtualUsers?.message} />
                 </td>
-                <td className="py-1 text-right">
-                  <Button variant="ghost" disabled={stages.fields.length <= 1} onClick={() => stages.remove(index)} aria-label={`Remove stage ${index + 1}`}>Remove</Button>
+                <td className="py-1.5 pl-2 text-right">
+                  <Button variant="ghost" disabled={stages.fields.length <= 1} onClick={() => stages.remove(index)} aria-label={`Remove stage ${index + 1}`}><TrashIcon /><span className="max-sm:sr-only">Remove</span></Button>
                 </td>
               </tr>
             ))}
@@ -177,30 +188,33 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <h2 className="font-semibold">Pass/fail thresholds and timeout</h2>
+        <SectionTitle title="Pass/fail thresholds and timeout" hint="Leave a threshold empty to not check it." />
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="p95 latency (ms)" error={errors.definition?.thresholds?.p95LatencyMs?.message}>
-            <input inputMode="decimal" className={inputClass} {...register('definition.thresholds.p95LatencyMs')} />
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.p95LatencyMs')} />
           </Field>
           <Field label="p99 latency (ms)" error={errors.definition?.thresholds?.p99LatencyMs?.message}>
-            <input inputMode="decimal" className={inputClass} {...register('definition.thresholds.p99LatencyMs')} />
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.p99LatencyMs')} />
           </Field>
           <Field label="Max error rate (%)" error={errors.definition?.thresholds?.maxErrorRatePercent?.message}>
-            <input inputMode="decimal" className={inputClass} {...register('definition.thresholds.maxErrorRatePercent')} />
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.maxErrorRatePercent')} />
           </Field>
           <Field label="Request timeout (s)" error={errors.definition?.requestTimeoutSeconds?.message}>
-            <input type="number" className={inputClass} {...register('definition.requestTimeoutSeconds', { valueAsNumber: true })} />
+            <input type="number" className={`${inputClass} tabular-nums`} {...register('definition.requestTimeoutSeconds', { valueAsNumber: true })} />
           </Field>
         </div>
-        <p className="text-xs text-slate-500">Leave a threshold empty to not check it.</p>
       </Card>
 
-      <details className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
-        <summary className="cursor-pointer font-medium">JSON (saved version, read-only)</summary>
-        <pre className="mt-3 overflow-x-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{JSON.stringify(data.definition, null, 2)}</pre>
+      <details className="group rounded-xl border border-rule bg-surface text-sm">
+        <summary className="flex cursor-pointer items-center gap-2 rounded-xl px-4 py-3 font-medium text-ink-soft transition-colors select-none hover:text-ink">
+          <ChevronDownIcon className="-rotate-90 text-faint transition-transform duration-200 group-open:rotate-0" />
+          JSON (saved version, read-only)
+        </summary>
+        <pre className="mx-4 mb-4 overflow-x-auto rounded-lg bg-[#131b2c] p-4 font-mono text-xs leading-relaxed text-[#e8ecf3]">{JSON.stringify(data.definition, null, 2)}</pre>
       </details>
 
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-6">
+        <p className="text-sm text-muted">Deleting keeps its past runs and their reports.</p>
         <Button
           variant="danger"
           disabled={remove.isPending}
@@ -210,16 +224,35 @@ function ScenarioEditor({ id }: { id: string }) {
             }
           }}
         >
+          <TrashIcon />
           Delete scenario
         </Button>
-        {remove.isError ? <div className="mt-3"><Alert>{errorMessage(remove.error)}</Alert></div> : null}
+        {remove.isError ? <div className="basis-full"><Alert>{errorMessage(remove.error)}</Alert></div> : null}
       </div>
     </form>
   )
 }
 
+/** A card's heading, an optional one-line hint under it, and its action on the right. */
+function SectionTitle({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        {hint ? <p className="mt-0.5 text-xs text-muted">{hint}</p> : null}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** Steps and stages are sequences, so they carry their position. */
+function StepNumber({ n }: { n: number }) {
+  return <span className="grid h-7 w-7 place-items-center rounded-full bg-ink/[0.07] text-xs font-semibold text-ink-soft tabular-nums">{n}</span>
+}
+
 function FieldError({ message }: { message?: string }) {
-  return message ? <span className="mt-1 block text-xs text-red-700">{message}</span> : null
+  return message ? <FieldMessage>{message}</FieldMessage> : null
 }
 
 /** Errors that belong to a whole list (e.g. "total duration over 600 s"), from zod or from the server. */
@@ -244,57 +277,64 @@ function StepEditor({ index, count, control, register, errors, onMove, onRemove 
   const e = errors.definition?.steps?.[index]
 
   return (
-    <fieldset className="rounded-md border border-slate-200 p-4">
-      <legend className="px-1 text-xs font-medium text-slate-500">Step {index + 1}</legend>
-      <div className="grid grid-cols-12 gap-3">
-        <Field label="Name" error={e?.name?.message} className="col-span-12 md:col-span-3">
-          <input className={inputClass} aria-invalid={!!e?.name} {...register(`definition.steps.${index}.name`)} />
-        </Field>
-        <Field label="Method" className="col-span-4 md:col-span-2">
-          <select className={inputClass} {...register(`definition.steps.${index}.method`)}>
-            {METHODS.map((m) => <option key={m}>{m}</option>)}
-          </select>
-        </Field>
-        <Field label="Path and query" error={e?.path?.message} className="col-span-8 md:col-span-7">
-          <input className={`${inputClass} font-mono`} placeholder="/api/products?page=1" aria-invalid={!!e?.path} {...register(`definition.steps.${index}.path`)} />
-        </Field>
-        <Field label="Expected status" error={e?.expectedStatus?.message} hint="Empty = any 2xx/3xx" className="col-span-6 md:col-span-3">
-          <input inputMode="numeric" className={inputClass} {...register(`definition.steps.${index}.expectedStatus`)} />
-        </Field>
-        <Field label="Think time (ms)" error={e?.thinkTimeMs?.message} hint="Pause after this step" className="col-span-6 md:col-span-3">
-          <input type="number" className={inputClass} {...register(`definition.steps.${index}.thinkTimeMs`, { valueAsNumber: true })} />
-        </Field>
-      </div>
-
-      <div className="mt-3 space-y-2">
-        {headers.fields.map((field, h) => (
-          <div key={field.id} className="flex items-start gap-2">
-            <div className="w-1/3">
-              <input aria-label={`Step ${index + 1} header ${h + 1} name`} placeholder="Header" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.name`)} />
-              <FieldError message={e?.headers?.[h]?.name?.message} />
-            </div>
-            <div className="flex-1">
-              <input aria-label={`Step ${index + 1} header ${h + 1} value`} placeholder="Value" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.value`)} />
-              <FieldError message={e?.headers?.[h]?.value?.message} />
-            </div>
-            <Button variant="ghost" onClick={() => headers.remove(h)} aria-label={`Remove header ${h + 1}`}>Remove</Button>
+    <li className="animate-rise">
+      <fieldset className="rounded-xl border border-rule bg-paper/40 p-4 transition-colors focus-within:border-faint/70 sm:p-5">
+        <legend className="sr-only">Step {index + 1}</legend>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <span aria-hidden className="flex items-center gap-2.5 text-sm font-medium whitespace-nowrap text-ink-soft">
+            <StepNumber n={index + 1} />
+            Step {index + 1}
+          </span>
+          <div className="flex gap-0.5">
+            <Button variant="ghost" className="w-9 px-0" disabled={index === 0} onClick={() => onMove(index - 1)} aria-label={`Move step ${index + 1} up`}><ArrowUpIcon /></Button>
+            <Button variant="ghost" className="w-9 px-0" disabled={index === count - 1} onClick={() => onMove(index + 1)} aria-label={`Move step ${index + 1} down`}><ArrowDownIcon /></Button>
+            <Button variant="ghost" disabled={count <= 1} onClick={onRemove}><TrashIcon /><span className="max-sm:sr-only">Remove step</span></Button>
           </div>
-        ))}
-        <FieldError message={e?.headers?.root?.message ?? e?.headers?.message} />
-        <Button variant="ghost" disabled={headers.fields.length >= 10} onClick={() => headers.append({ name: '', value: '' })}>+ Header</Button>
-      </div>
+        </div>
+        <div className="grid grid-cols-12 gap-3">
+          <Field label="Name" error={e?.name?.message} className="col-span-12 md:col-span-4">
+            <input className={inputClass} aria-invalid={!!e?.name} {...register(`definition.steps.${index}.name`)} />
+          </Field>
+          <Field label="Method" className="col-span-4 md:col-span-2">
+            <select className={`${inputClass} font-mono font-semibold`} {...register(`definition.steps.${index}.method`)}>
+              {METHODS.map((m) => <option key={m}>{m}</option>)}
+            </select>
+          </Field>
+          <Field label="Path and query" error={e?.path?.message} className="col-span-8 md:col-span-6">
+            <input className={`${inputClass} font-mono`} placeholder="/api/products?page=1" aria-invalid={!!e?.path} {...register(`definition.steps.${index}.path`)} />
+          </Field>
+          <Field label="Expected status" error={e?.expectedStatus?.message} hint="Empty = any 2xx/3xx" className="col-span-6 md:col-span-3">
+            <input inputMode="numeric" className={`${inputClass} tabular-nums`} {...register(`definition.steps.${index}.expectedStatus`)} />
+          </Field>
+          <Field label="Think time (ms)" error={e?.thinkTimeMs?.message} hint="Pause after this step" className="col-span-6 md:col-span-3">
+            <input type="number" className={`${inputClass} tabular-nums`} {...register(`definition.steps.${index}.thinkTimeMs`, { valueAsNumber: true })} />
+          </Field>
+        </div>
 
-      {method !== 'GET' && method !== 'DELETE' ? (
-        <Field label="Body" error={e?.body?.message} hint="JSON or text, max 16 KB. Set Content-Type in the headers." className="mt-3">
-          <textarea rows={4} className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.body`)} />
-        </Field>
-      ) : null}
+        <div className="mt-4 space-y-2">
+          {headers.fields.map((field, h) => (
+            <div key={field.id} className="flex animate-rise items-start gap-2">
+              <div className="w-1/3">
+                <input aria-label={`Step ${index + 1} header ${h + 1} name`} placeholder="Header" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.name`)} />
+                <FieldError message={e?.headers?.[h]?.name?.message} />
+              </div>
+              <div className="flex-1">
+                <input aria-label={`Step ${index + 1} header ${h + 1} value`} placeholder="Value" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.value`)} />
+                <FieldError message={e?.headers?.[h]?.value?.message} />
+              </div>
+              <Button variant="ghost" onClick={() => headers.remove(h)} aria-label={`Remove header ${h + 1}`}>Remove</Button>
+            </div>
+          ))}
+          <FieldError message={e?.headers?.root?.message ?? e?.headers?.message} />
+          <Button variant="ghost" className="-ml-2" disabled={headers.fields.length >= 10} onClick={() => headers.append({ name: '', value: '' })}><PlusIcon />Header</Button>
+        </div>
 
-      <div className="mt-3 flex justify-end gap-1">
-        <Button variant="ghost" disabled={index === 0} onClick={() => onMove(index - 1)} aria-label={`Move step ${index + 1} up`}>↑</Button>
-        <Button variant="ghost" disabled={index === count - 1} onClick={() => onMove(index + 1)} aria-label={`Move step ${index + 1} down`}>↓</Button>
-        <Button variant="ghost" disabled={count <= 1} onClick={onRemove}>Remove step</Button>
-      </div>
-    </fieldset>
+        {method !== 'GET' && method !== 'DELETE' ? (
+          <Field label="Body" error={e?.body?.message} hint="JSON or text, max 16 KB. Set Content-Type in the headers." className="mt-3 animate-rise">
+            <textarea rows={4} className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.body`)} />
+          </Field>
+        ) : null}
+      </fieldset>
+    </li>
   )
 }
