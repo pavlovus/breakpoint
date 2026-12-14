@@ -2,7 +2,8 @@
 
 /*
  * Breakpoint's visual system (FULL_CONTEXT §12.2, ADR-044).
- * Archivo, self-hosted: one variable file per subset carries every weight (100–900) and width (62–125 %).
+ * Semantic tokens: components say what a colour is for (ink, rule, signal, pass…), never which hue it is,
+ * so the dark theme only redefines the variables below.
  */
 
 @font-face {
@@ -27,7 +28,215 @@
     U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-@theme {
+:root {
+  color-scheme: light;
+  /* Chart paper: cool neutrals, so the one warm colour reads as a signal. */
+  --paper: #f4f6f8;
+  --surface: #ffffff;
+  --sunken: #eef1f4;
+  --ink: #172033;
+  --ink-soft: #3d4759;
+  --muted: #5b6578;
+  --faint: #8a93a3;
+  --rule: #dce1e8;
+  --rule-soft: #e9edf1;
+  /* The breakpoint itself: brand mark, p95 limit, breach marker, focus, the primary action. */
+  --signal: #e8590c;
+  --signal-strong: #c2470a;
+  --signal-soft: #fdeee4;
+  --pass: #0e7a4e;
+  --pass-soft: #e3f3eb;
+  --fail: #c8321f;
+  --fail-soft: #fbe9e6;
+  --warn: #a86400;
+  --warn-soft: #fbf0dc;
+  --live: #2f5bd8;
+  --live-soft: #e7edfc;
+  --chart-rps: #2f5bd8;
+  --chart-vus: #8a93a3;
+  --chart-p50: #0f8a83;
+  --chart-p95: #e8590c;
+  --chart-p99: #7a4bd1;
+  --chart-errors: #c8321f;
+  --chart-grid: #e3e7ec;
+  --shadow-lift: 0 1px 2px rgb(23 32 51 / 0.06), 0 8px 24px -12px rgb(23 32 51 / 0.18);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #0f1522;
+    --surface: #161e2e;
+    --sunken: #111827;
+    --ink: #e8ecf3;
+    --ink-soft: #c3cad6;
+    --muted: #949eb0;
+    --faint: #6b768a;
+    --rule: #283247;
+    --rule-soft: #1f283a;
+    --signal: #ff7a33;
+    --signal-strong: #ff9459;
+    --signal-soft: #3a2316;
+    --pass: #3ccb8a;
+    --pass-soft: #12301f;
+    --fail: #ff6b57;
+    --fail-soft: #3a1a16;
+    --warn: #f0b040;
+    --warn-soft: #33270f;
+    --live: #7d9dff;
+    --live-soft: #1b2649;
+    --chart-rps: #7d9dff;
+    --chart-vus: #6b768a;
+    --chart-p50: #35c3b8;
+    --chart-p95: #ff7a33;
+    --chart-p99: #b18cff;
+    --chart-errors: #ff6b57;
+    --chart-grid: #232d40;
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 28px -14px rgb(0 0 0 / 0.7);
+  }
+}
+
+@theme inline {
   --font-sans: 'Archivo', ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-rule: var(--rule);
+  --color-rule-soft: var(--rule-soft);
+  --color-signal: var(--signal);
+  --color-signal-strong: var(--signal-strong);
+  --color-signal-soft: var(--signal-soft);
+  --color-pass: var(--pass);
+  --color-pass-soft: var(--pass-soft);
+  --color-fail: var(--fail);
+  --color-fail-soft: var(--fail-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-live: var(--live);
+  --color-live-soft: var(--live-soft);
+
+  --shadow-lift: var(--shadow-lift);
+
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+
+  --animate-rise: rise 420ms var(--ease-out-quart) both;
+  --animate-fade: fade 260ms ease-out both;
+  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  --animate-fill: fill 900ms var(--ease-out-quart) both;
+  --animate-live: live 1.8s ease-out infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes shimmer {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @keyframes fill {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  @keyframes live {
+    0% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 55%, transparent);
+    }
+    100% {
+      box-shadow: 0 0 0 7px transparent;
+    }
+  }
+}
+
+@layer base {
+  html {
+    /* Pages with and without a scrollbar keep the same width, so navigation never shifts the layout sideways. */
+    scrollbar-gutter: stable;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--signal) 28%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+/* Page changes cross-fade with a small rise (router navigations opt in with viewTransition). */
+::view-transition-old(root) {
+  animation: 140ms ease-in both vt-out;
+}
+::view-transition-new(root) {
+  animation: 260ms var(--ease-out-quart) 40ms both vt-in;
+}
+/* The active tab's underline slides to the new tab instead of blinking. */
+::view-transition-group(tab-indicator) {
+  animation-duration: 280ms;
+  animation-timing-function: var(--ease-snap);
+}
+
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
