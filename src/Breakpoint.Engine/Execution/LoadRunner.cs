@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Security;
 using System.Text;
 using Breakpoint.Contracts;
 using Breakpoint.Contracts.Agents;
@@ -42,6 +43,9 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
 
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
+    /// <summary>For tests only: their local HTTPS server has a self-signed certificate.</summary>
+    internal RemoteCertificateValidationCallback? CertificateValidation { get; init; }
+
     /// <summary>
     /// Runs the scenario until its planned end, until <paramref name="cancellationToken"/> fires (→ Cancelled)
     /// or until a fatal problem (→ Failed: invalid plan, target resolves to a blocked address). In-flight
@@ -76,6 +80,7 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
         handler.EnableMultipleHttp2Connections = true;
         // The default refuses anything but ASCII, which would look like a connection error of the target.
         handler.RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8;
+        handler.SslOptions.RemoteCertificateValidationCallback = CertificateValidation;
         handler.ResponseDrainTimeout = TimeSpan.FromMilliseconds(100);
         using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -85,6 +90,7 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
             new MetricsRecorder(steps.Length),
             new RequestRateLimiter(caps.MaxRequestsPerSecond, _time.TimestampFrequency),
             invoker,
+            scenario.Http2,
             requestTimeout,
             _time,
             runCts);
@@ -281,6 +287,7 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
         MetricsRecorder recorder,
         RequestRateLimiter limiter,
         HttpMessageInvoker invoker,
+        bool http2,
         TimeSpan requestTimeout,
         TimeProvider time,
         CancellationTokenSource runCts)
@@ -295,6 +302,8 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
         public MetricsRecorder Recorder { get; } = recorder;
 
         public HttpMessageInvoker Invoker { get; } = invoker;
+
+        public bool Http2 { get; } = http2;
 
         public TimeSpan RequestTimeout { get; } = requestTimeout;
 

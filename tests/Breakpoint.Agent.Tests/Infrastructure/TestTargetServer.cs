@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -8,6 +10,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -32,6 +35,9 @@ public sealed class TestTargetServer : IAsyncDisposable
     /// <summary>What each request looked like on the wire (raw target, headers, body).</summary>
     public ConcurrentQueue<ReceivedRequest> Details { get; } = new();
 
+    /// <summary>Protocol (e.g. <c>HTTP/2</c>) by connection id.</summary>
+    public ConcurrentDictionary<string, string> Connections { get; } = new();
+
     public sealed record ReceivedRequest(string RawTarget, IReadOnlyDictionary<string, string> Headers, string Body);
 
     private int _tickets;
@@ -40,13 +46,20 @@ public sealed class TestTargetServer : IAsyncDisposable
 
     public int Count(string path) => Requests.Count(r => r.Path == path);
 
-    public static async Task<TestTargetServer> StartAsync()
+    public static async Task<TestTargetServer> StartAsync(HttpProtocols? https = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(kestrel =>
         {
-            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, listen =>
+            {
+                if (https is { } protocols)
+                {
+                    listen.Protocols = protocols;
+                    listen.UseHttps(SelfSignedCertificate());
+                }
+            });
             kestrel.Limits.MaxConcurrentConnections = null;
             kestrel.Limits.MaxRequestLineSize = 64 * 1024;
             kestrel.RequestHeaderEncodingSelector = _ => Encoding.UTF8;
@@ -60,10 +73,20 @@ public sealed class TestTargetServer : IAsyncDisposable
         return server;
     }
 
+    private static X509Certificate2 SelfSignedCertificate()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        // Through PKCS#12: macOS can't use the in-memory key of a fresh certificate for TLS.
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+    }
+
     private async Task HandleAsync(HttpContext context)
     {
         var path = context.Request.Path.Value ?? "/";
         Requests.Enqueue((Stopwatch.GetTimestamp(), path));
+        Connections[context.Connection.Id] = context.Request.Protocol;
         using var reader = new StreamReader(context.Request.Body);
         var body = await reader.ReadToEndAsync(context.RequestAborted);
         Details.Enqueue(new ReceivedRequest(

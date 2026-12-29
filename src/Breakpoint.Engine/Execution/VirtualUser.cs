@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Breakpoint.Engine.Metrics;
 using Breakpoint.Engine.Safety;
 
@@ -136,6 +137,12 @@ internal sealed class VirtualUser : IDisposable
         _request.CancelAfter(_run.RequestTimeout);
         var token = _request.Token;
         using var request = step.CreateRequest(_values);
+        if (_run.Http2)
+        {
+            // "Or lower" (the default policy): a target without HTTP/2 answers, and is named below, instead of failing the handshake.
+            request.Version = HttpVersion.Version20;
+        }
+
         var status = 0;
 
         // FR-06 AC3: from just before SendAsync until the body has been read completely. An arrival that had to wait
@@ -144,6 +151,12 @@ internal sealed class VirtualUser : IDisposable
         try
         {
             using var response = await _run.Invoker.SendAsync(request, token).ConfigureAwait(false);
+            if (_run.Http2 && response.Version.Major < 2)
+            {
+                _run.Fail($"The target answered over HTTP/{response.Version} although the scenario asks for HTTP/2 (which needs an https target).");
+                return (RequestOutcome.Cancelled, 0, 0);
+            }
+
             status = (int)response.StatusCode;
             var keep = step.Values is { NeedsBody: true } && step.IsExpected(status) ? _body ??= new MemoryStream() : null;
             var tooLarge = await ReadBodyAsync(response, keep, token).ConfigureAwait(false);

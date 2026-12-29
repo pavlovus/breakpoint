@@ -6,5 +6,7 @@
   <ItemGroup>
     <!-- Bucket math (IndexOf, equivalent values) is tested directly. -->
     <InternalsVisibleTo Include="Breakpoint.Engine.Tests" />
+    <!-- Runs against a local HTTPS server with a self-signed certificate. -->
+    <InternalsVisibleTo Include="Breakpoint.Agent.Tests" />
   </ItemGroup>
 </Project>

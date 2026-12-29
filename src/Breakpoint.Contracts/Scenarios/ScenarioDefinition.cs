@@ -18,6 +18,9 @@ public sealed record ScenarioDefinition
 
     public int RequestTimeoutSeconds { get; init; } = 10;
 
+    /// <summary>Send over HTTP/2; a target that answers over HTTP/1.1 stops the run (ADR-059).</summary>
+    public bool Http2 { get; init; }
+
     public ScenarioThresholds? Thresholds { get; init; }
 
     [JsonIgnore]
