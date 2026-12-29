@@ -39,7 +39,14 @@ export const useSetAgentEnabled = () =>
     adminKeys.agents,
   )
 
-export const useUsers = () => useQuery({ queryKey: adminKeys.users, queryFn: () => apiFetch<Me[]>('/api/admin/users') })
+export interface AdminUser extends Me {
+  isDisabled: boolean
+}
+
+export const useUsers = () => useQuery({ queryKey: adminKeys.users, queryFn: () => apiFetch<AdminUser[]>('/api/admin/users') })
+
+export const useSetUserEnabled = () =>
+  useAdminMutation(({ id, enabled }: { id: string; enabled: boolean }) => postJson<void>(`/api/admin/users/${id}/${enabled ? 'enable' : 'disable'}`), adminKeys.users)
 
 export interface NewUser {
   email: string
