@@ -23,7 +23,7 @@ const scenario: Scenario = {
 const target = {
   id: 't1', projectId: 'p1', origin: 'https://shop.example.com', status: 'Verified', verifiedAt: null,
   verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null,
-  verification: { fileUrl: '', fileContent: '' },
+  verification: { method: 'HttpFile', fileUrl: '', fileContent: '', dnsName: null },
 }
 
 function renderEditor() {

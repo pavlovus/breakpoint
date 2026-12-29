@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useDeleteTarget, useSetAppInsights, useTarget, useVerifyTarget } from '../api/hooks'
 import { ApiError } from '../api/client'
-import type { Target } from '../api/types'
+import type { Target, VerificationMethod } from '../api/types'
 import { errorMessage, formatDateTime } from '../components/format'
 import { CheckIcon, TrashIcon } from '../components/icons'
 import { Alert, BackLink, Button, Card, CopyButton, inputClass, QueryState, TargetStatusBadge } from '../components/ui'
@@ -15,6 +15,8 @@ export function TargetPage() {
   const remove = useDeleteTarget(target.data)
   const navigate = useNavigate()
   const t = target.data
+  const [chosen, setChosen] = useState<VerificationMethod>()
+  const method = chosen ?? t?.verification.method ?? 'HttpFile'
 
   return (
     <div className="space-y-6">
@@ -29,7 +31,7 @@ export function TargetPage() {
             </div>
             <p className="mt-2 max-w-2xl text-sm text-muted">
               {t.status === 'Verified'
-                ? `Verified ${formatDateTime(t.verifiedAt)}, valid until ${formatDateTime(t.verificationExpiresAt)}. Breakpoint re-checks the file before every run.`
+                ? `Verified ${formatDateTime(t.verifiedAt)}, valid until ${formatDateTime(t.verificationExpiresAt)}. Breakpoint re-checks the ${t.verification.method === 'DnsTxt' ? 'DNS record' : 'file'} before every run.`
                 : t.status === 'Expired'
                   ? 'The verification has expired. Verify again to run tests.'
                   : 'Prove you control this origin before Breakpoint sends it any traffic.'}
@@ -38,20 +40,33 @@ export function TargetPage() {
 
           <Card className="space-y-5">
             <h2 className="text-[15px] font-semibold text-ink">Ownership verification</h2>
+            {t.verification.dnsName ? (
+              <fieldset className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-ink-soft">
+                <legend className="sr-only">Verification method</legend>
+                <MethodOption value="HttpFile" method={method} onChoose={setChosen}>File on the site</MethodOption>
+                <MethodOption value="DnsTxt" method={method} onChoose={setChosen}>DNS TXT record</MethodOption>
+              </fieldset>
+            ) : null}
             {/* Three steps in order: a numbered rail that joins them. */}
             <ol className="space-y-0 text-sm text-ink-soft">
               <VerifyStep n={1}>
-                Publish a plain-text file at
-                <CodeLine text={t.verification.fileUrl} label="Copy file URL" />
+                {method === 'DnsTxt' ? 'Add a TXT record named' : 'Publish a plain-text file at'}
+                {method === 'DnsTxt'
+                  ? <CodeLine text={t.verification.dnsName ?? ''} label="Copy record name" />
+                  : <CodeLine text={t.verification.fileUrl} label="Copy file URL" />}
               </VerifyStep>
               <VerifyStep n={2}>
                 with this content:
                 <CodeLine text={t.verification.fileContent} label="Copy token" />
               </VerifyStep>
-              <VerifyStep n={3} last>Serve it directly (no redirects), at most 1 KB. Then verify.</VerifyStep>
+              <VerifyStep n={3} last>
+                {method === 'DnsTxt'
+                  ? 'Keep the site reachable over HTTPS with a valid certificate: the record alone does not show who runs the server. A new record can take some minutes to become visible. Then verify.'
+                  : 'Serve it directly (no redirects), at most 1 KB. Then verify.'}
+              </VerifyStep>
             </ol>
             <div className="flex flex-wrap items-center gap-3 border-t border-rule-soft pt-4">
-              <Button disabled={verify.isPending} onClick={() => verify.mutate()}>
+              <Button disabled={verify.isPending} onClick={() => verify.mutate(method)}>
                 {verify.isPending ? <Spinner /> : <CheckIcon />}
                 {verify.isPending ? 'Verifying…' : 'Verify now'}
               </Button>
@@ -83,6 +98,20 @@ export function TargetPage() {
         </>
       ) : null}
     </div>
+  )
+}
+
+function MethodOption({ value, method, onChoose, children }: {
+  value: VerificationMethod
+  method: VerificationMethod
+  onChoose: (method: VerificationMethod) => void
+  children: ReactNode
+}) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2">
+      <input type="radio" name="verification-method" className="accent-ink" checked={method === value} onChange={() => onChoose(value)} />
+      {children}
+    </label>
   )
 }
 

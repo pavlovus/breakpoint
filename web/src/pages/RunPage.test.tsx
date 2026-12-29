@@ -294,7 +294,7 @@ describe('RunPage', () => {
   it('starts a run from the scenario editor and opens it', async () => {
     const target = {
       id: 't1', projectId: 'p1', origin: 'https://shop.example.com', status: 'Verified', verifiedAt: null,
-      verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null, verification: { fileUrl: '', fileContent: '' },
+      verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null, verification: { method: 'HttpFile', fileUrl: '', fileContent: '', dnsName: null },
     }
     stubFetch({
       '/api/auth/me': me,

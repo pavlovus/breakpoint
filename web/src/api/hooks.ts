@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiFetch, deleteJson, postJson, putJson } from './client'
 import { mergePoints } from '../runs/live'
 import { isActive } from '../runs/status'
-import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, SharedRun, ShareLinkCreated, Target } from './types'
+import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, SharedRun, ShareLinkCreated, Target, VerificationMethod } from './types'
 
 /** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
 export const ACTIVE_RUN_POLL_MS = 5000
@@ -61,7 +61,7 @@ export function useCreateTarget(projectId: string) {
 export function useVerifyTarget(id: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => postJson<Target>(`/api/targets/${id}/verify`),
+    mutationFn: (method: VerificationMethod) => postJson<Target>(`/api/targets/${id}/verify`, { method }),
     onSuccess: (target) => {
       client.setQueryData(keys.target(id), target)
       return client.invalidateQueries({ queryKey: keys.targets(target.projectId) })

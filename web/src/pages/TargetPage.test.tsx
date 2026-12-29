@@ -11,7 +11,9 @@ const resourceId = '/subscriptions/0b1f6471-1bf0-4dda-aec3-cb9272f09590/resource
 const target: Target = {
   id: 't1', projectId: 'p1', origin: 'https://shop.example.com', status: 'Verified', verifiedAt: '2026-12-13T10:00:00Z',
   verificationExpiresAt: '2027-01-12T10:00:00Z', lastVerificationAttemptAt: null, lastVerificationError: null,
-  verification: { fileUrl: 'https://shop.example.com/.well-known/breakpoint-verification.txt', fileContent: 'bpv_x' },
+  verification: {
+    method: 'HttpFile', fileUrl: 'https://shop.example.com/.well-known/breakpoint-verification.txt', fileContent: 'bpv_x', dnsName: '_breakpoint-verify.shop.example.com',
+  },
   appInsightsResourceId: null,
 }
 
@@ -25,6 +27,43 @@ function renderAt(path: string) {
     </QueryClientProvider>,
   )
 }
+
+describe('TargetPage verification', () => {
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the DNS record and verifies with the chosen method', async () => {
+    const fetch = stubFetch({
+      '/api/auth/me': me,
+      'GET /api/targets/t1': { status: 200, body: target },
+      'POST /api/targets/t1/verify': { status: 200, body: { ...target, verification: { ...target.verification, method: 'DnsTxt' } } },
+    })
+
+    renderAt('/targets/t1')
+    expect(await screen.findByText(target.verification.fileUrl)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'DNS TXT record' }))
+    expect(screen.getByText('_breakpoint-verify.shop.example.com')).toBeTruthy()
+    expect(screen.queryByText(target.verification.fileUrl)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Verify now' }))
+
+    expect(await screen.findByText(/re-checks the DNS record before every run/)).toBeTruthy()
+    const post = fetch.mock.calls.find(([url]) => url === '/api/targets/t1/verify')
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ method: 'DnsTxt' })
+  })
+
+  it('offers only the file for an IP address', async () => {
+    stubFetch({
+      '/api/auth/me': me,
+      'GET /api/targets/t1': { status: 200, body: { ...target, verification: { ...target.verification, dnsName: null } } },
+    })
+
+    renderAt('/targets/t1')
+    expect(await screen.findByText(target.verification.fileUrl)).toBeTruthy()
+    expect(screen.queryByRole('radio')).toBeNull()
+  })
+})
 
 describe('TargetPage App Insights', () => {
   afterEach(() => {

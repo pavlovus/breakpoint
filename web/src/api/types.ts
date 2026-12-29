@@ -9,6 +9,8 @@ export interface Project {
 
 export type TargetStatus = 'Unverified' | 'Verified' | 'Expired'
 
+export type VerificationMethod = 'HttpFile' | 'DnsTxt'
+
 export interface Target {
   id: string
   projectId: string
@@ -18,7 +20,8 @@ export interface Target {
   verificationExpiresAt: string | null
   lastVerificationAttemptAt: string | null
   lastVerificationError: string | null
-  verification: { fileUrl: string; fileContent: string }
+  /** `method`: the one used last. `dnsName` is null when the origin is an IP address. */
+  verification: { method: VerificationMethod; fileUrl: string; fileContent: string; dnsName: string | null }
   /** F-14: ARM id of the target's App Insights component, if the owner set one. */
   appInsightsResourceId: string | null
 }
