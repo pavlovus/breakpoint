@@ -33,7 +33,15 @@ The report states this in its footer. Breakpoint's numbers are a lower bound on 
   - requests that **timed out**, at their timeout, because that is how long the user waited.
 - **Counted but not in the histogram:** connection errors. A refused connection takes microseconds and would make p50 look better than it is.
 - **Not counted at all:** requests cancelled at the end of a run.
-- **Errors:** HTTP errors (by status code), timeouts and connection errors. An unexpected status counts as an error if the step names the status it expects; otherwise any 2xx or 3xx is a success. Redirects are never followed.
+- **Errors:** HTTP errors (by status code), timeouts, connection errors and missing values (see below). An unexpected status counts as an error if the step names the status it expects; otherwise any 2xx or 3xx is a success. Redirects are never followed.
+
+## Values passed between steps
+
+A step can extract values from its response (a JSON path or a header) and later steps can use them as `{{name}}`, for example to log in and then send the token.
+
+- **Values belong to one iteration of one virtual user.** The next iteration starts without them.
+- **Latency is not affected:** the values are read after the response time was taken. The agent does spend CPU on parsing, which its saturation check covers.
+- **A missing value is an error** of the step that should have delivered it ("responses without an expected value"), even if the status was as expected. The virtual user then starts over: later steps are not sent, because they would only measure the target's error page. The same happens when that step fails in any other way, so later steps can show fewer requests than earlier ones.
 
 ## Percentiles: histograms, never averages
 
