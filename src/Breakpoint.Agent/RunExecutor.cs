@@ -16,6 +16,7 @@ public sealed partial class RunExecutor(
     ControlPlaneClient controlPlane,
     LoadRunner runner,
     AgentStatus status,
+    AgentTelemetry telemetry,
     IOptions<AgentOptions> options,
     IOptions<SafetyLimits> localCaps,
     TimeProvider time,
@@ -43,7 +44,8 @@ public sealed partial class RunExecutor(
     private async Task ExecuteCoreAsync(AgentJob job, CancellationToken stoppingToken)
     {
         var settings = options.Value;
-        LogJobReceived(job.RunId, job.Scenario.PeakVirtualUsers, job.Scenario.TotalDurationSeconds);
+        var startedAt = time.GetUtcNow();
+        LogJobReceived(job.RunId, job.Scenario.PeakVirtualUsers, job.Scenario.PeakArrivalsPerSecond, job.Scenario.TotalDurationSeconds);
 
         bool start;
         try
@@ -99,6 +101,7 @@ public sealed partial class RunExecutor(
         };
 
         LogRunEnded(job.RunId, finished.Reason, finished.Error);
+        AgentTelemetry.RunEnded(job, startedAt, finished);
         await ReportFinishedAsync(job.RunId, finished);
     }
 
@@ -148,9 +151,11 @@ public sealed partial class RunExecutor(
                 try
                 {
                     using var attempt = new CancellationTokenSource(ControlPlaneClient.Timeout);
+                    var sentAt = time.GetTimestamp();
                     var keepGoing = await controlPlane.PostMetricsAsync(runId, metrics, attempt.Token);
                     sequence++;
                     lastSuccess = time.GetTimestamp();
+                    telemetry.BatchPosted(time.GetElapsedTime(sentAt, lastSuccess));
                     if (!keepGoing && !delivery.StopRequested)
                     {
                         delivery.StopRequested = true;
@@ -163,6 +168,7 @@ public sealed partial class RunExecutor(
                 catch (Exception ex) when (ControlPlaneClient.IsPermanent(ex))
                 {
                     // Disabled agent, run reassigned, invalid batch: stop and don't keep knocking.
+                    telemetry.BatchFailed();
                     delivery.Rejected = ex.Message;
                     LogMetricsRejected(ex, runId);
                     await stopRun.CancelAsync();
@@ -171,6 +177,7 @@ public sealed partial class RunExecutor(
                 }
                 catch (Exception ex)
                 {
+                    telemetry.BatchFailed();
                     LogMetricsPostFailed(runId, ex.Message);
                     var silentFor = time.GetElapsedTime(lastSuccess);
                     if (!delivery.Unreachable && silentFor > TimeSpan.FromSeconds(settings.ControlPlaneUnreachableSeconds))
@@ -248,8 +255,8 @@ public sealed partial class RunExecutor(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId}: job received ({VirtualUsers} VUs, {DurationSeconds} s)")]
-    private partial void LogJobReceived(Guid runId, int virtualUsers, int durationSeconds);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId}: job received ({VirtualUsers} VUs, {ArrivalsPerSecond} new users/s, {DurationSeconds} s)")]
+    private partial void LogJobReceived(Guid runId, int virtualUsers, int? arrivalsPerSecond, int durationSeconds);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId}: could not acknowledge the start; not generating load")]
     private partial void LogStartFailed(Exception exception, Guid runId);

@@ -12,9 +12,11 @@ After=network-online.target breakpoint-agent-guard.service
 Type=notify
 User=bpagent
 Group=bpagent
-# Agent__ControlPlaneUrl, Agent__Id, Agent__Secret (root:bpagent 0640). Never in the unit: units are world-readable.
+# Agent__ControlPlaneUrl, Agent__Id, Agent__Secret, optional APPLICATIONINSIGHTS_CONNECTION_STRING (root:bpagent 0640). Never in the unit: units are world-readable.
 EnvironmentFile=/etc/breakpoint-agent/agent.env
 Environment=DOTNET_ENVIRONMENT=Production
+# The telemetry exporter reports its own health through the instance metadata service, which the guard blocks.
+Environment=APPLICATIONINSIGHTS_STATSBEAT_DISABLED=true
 Environment=Agent__StateFilePath=/run/breakpoint-agent/state
 WorkingDirectory=/opt/breakpoint-agent/current
 ExecStart=/usr/bin/dotnet /opt/breakpoint-agent/current/Breakpoint.Agent.dll

@@ -5,6 +5,7 @@ import { formatCount, formatDateTime } from '../components/format'
 import { AlertIcon, CheckIcon } from '../components/icons'
 import { table } from '../components/table'
 import { Alert, BackLink, pageTitleClass, QueryState, VerdictBadge } from '../components/ui'
+import { peakLoad } from '../scenarios/loadProfile'
 import { changeTone, comparedMetricLabel, formatChange, formatMetricValue } from '../runs/compare'
 
 // A worse number is the one thing to find on this page, so only it gets a filled pill.
@@ -109,7 +110,7 @@ function RunCard({ title, run }: { title: string; run: ComparedRun }) {
         {run.label ? <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-ink-soft">{run.label}</span> : null}
       </p>
       <p className="mt-3 text-sm text-ink-soft">{run.sentence}</p>
-      <p className="mt-auto pt-3 text-xs text-muted tabular-nums">{formatCount(run.requests)} requests, up to {run.peakVirtualUsers} virtual users</p>
+      <p className="mt-auto pt-3 text-xs text-muted tabular-nums">{formatCount(run.requests)} requests, {peakLoad(run)}</p>
     </section>
   )
 }

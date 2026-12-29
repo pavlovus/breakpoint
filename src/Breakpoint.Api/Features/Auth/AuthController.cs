@@ -48,7 +48,9 @@ public sealed class AuthController(SignInManager<AppUser> signIn, UserManager<Ap
         {
             return Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
-                title: "Too many failed attempts. The account is locked for 10 minutes.");
+                title: user.IsDisabled
+                    ? "This account was disabled by an administrator."
+                    : "Too many failed attempts. The account is locked for 10 minutes.");
         }
 
         if (!result.Succeeded)
@@ -56,13 +58,7 @@ public sealed class AuthController(SignInManager<AppUser> signIn, UserManager<Ap
             return InvalidCredentials();
         }
 
-        // Session cookie (isPersistent: false): closing the browser ends the session.
-        await signIn.SignInAsync(user, isPersistent: false);
-
-        // The old antiforgery token belongs to the anonymous identity; issue one for the new user.
-        HttpContext.User = await signIn.CreateUserPrincipalAsync(user);
-        HttpContext.IssueAntiforgeryToken();
-
+        await HttpContext.StartSessionAsync(signIn, user);
         return await ToMeResponse(user);
     }
 

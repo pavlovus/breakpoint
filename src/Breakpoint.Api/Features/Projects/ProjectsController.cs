@@ -4,6 +4,7 @@ using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Breakpoint.Api.Features.Projects;
 
@@ -13,7 +14,7 @@ namespace Breakpoint.Api.Features.Projects;
 /// </summary>
 [ApiController]
 [Route("api/projects")]
-public sealed class ProjectsController(AppDbContext db, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
+public sealed class ProjectsController(AppDbContext db, ICurrentUser currentUser, IOptions<Quotas> quotas, TimeProvider clock) : ControllerBase
 {
     [HttpGet]
     public async Task<IReadOnlyList<ProjectResponse>> List(CancellationToken cancellationToken) =>
@@ -37,8 +38,14 @@ public sealed class ProjectsController(AppDbContext db, ICurrentUser currentUser
 
     [HttpPost]
     [ProducesResponseType<ProjectResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ProjectResponse>> Create(ProjectRequest request, CancellationToken cancellationToken)
     {
+        if (await db.Projects.CountAsync(cancellationToken) >= quotas.Value.MaxProjectsPerUser)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: $"You can have at most {quotas.Value.MaxProjectsPerUser} projects. Delete one first.");
+        }
+
         var project = new Project
         {
             // The owner comes from the session, never from the request body (no mass assignment).

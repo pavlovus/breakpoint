@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiFetch, deleteJson, postJson, putJson } from './client'
 import { mergePoints } from '../runs/live'
 import { isActive } from '../runs/status'
-import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, SharedRun, ShareLinkCreated, Target } from './types'
+import type { CiToken, CiTokenCreated, Project, Run, RunComparison, RunPage, RunPoint, RunReport, Scenario, ScenarioDefinition, ScenarioSummary, SharedRun, ShareLinkCreated, Target, TrendPoint, VerificationMethod } from './types'
 
 /** While a run is active, its REST data is re-read this often: the fallback when live updates are missed (ADR-036). */
 export const ACTIVE_RUN_POLL_MS = 5000
@@ -15,6 +15,7 @@ export const keys = {
   target: (id: string) => ['targets', id] as const,
   scenarios: (projectId: string) => ['projects', projectId, 'scenarios'] as const,
   scenario: (id: string) => ['scenarios', id] as const,
+  scenarioTrend: (id: string) => ['scenarios', id, 'trend'] as const,
   /** Prefix of every runs page of a project. */
   projectRuns: (projectId: string) => ['projects', projectId, 'runs'] as const,
   runsPage: (projectId: string, page: number) => ['projects', projectId, 'runs', page] as const,
@@ -30,6 +31,9 @@ export const keys = {
   shared: (token: string) => ['shared', token] as const,
   comparison: (baselineId: string, currentId: string) => ['comparisons', baselineId, currentId] as const,
 }
+
+export const useScenarioTrend = (id: string) =>
+  useQuery({ queryKey: keys.scenarioTrend(id), queryFn: () => apiFetch<TrendPoint[]>(`/api/scenarios/${id}/trend`) })
 
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: () => apiFetch<Project[]>('/api/projects') })
 
@@ -61,7 +65,7 @@ export function useCreateTarget(projectId: string) {
 export function useVerifyTarget(id: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => postJson<Target>(`/api/targets/${id}/verify`),
+    mutationFn: (method: VerificationMethod) => postJson<Target>(`/api/targets/${id}/verify`, { method }),
     onSuccess: (target) => {
       client.setQueryData(keys.target(id), target)
       return client.invalidateQueries({ queryKey: keys.targets(target.projectId) })
@@ -298,6 +302,15 @@ export function useRevokeShareLink(runId: string) {
   })
 }
 
+const SHARED_POLL_MS = 5000
+
 /** F-15: the public, read-only view; no session needed. */
 export const useSharedRun = (token: string) =>
-  useQuery({ queryKey: keys.shared(token), queryFn: () => apiFetch<SharedRun>(`/api/shared/${encodeURIComponent(token)}`), retry: false })
+  useQuery({
+    queryKey: keys.shared(token),
+    queryFn: () => apiFetch<SharedRun>(`/api/shared/${encodeURIComponent(token)}`),
+    retry: false,
+    // Live by asking again (ADR-058), until the run ended or the link stopped working.
+    refetchInterval: ({ state }) =>
+      state.data && isActive(state.data.status) && !(state.error instanceof ApiError && state.error.status === 404) ? SHARED_POLL_MS : false,
+  })

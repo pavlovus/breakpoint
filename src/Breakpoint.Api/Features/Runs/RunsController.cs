@@ -120,7 +120,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
                 s.Second,
                 s.ActiveVirtualUsers,
                 s.Requests,
-                Errors = s.HttpErrors + s.Timeouts + s.ConnectionErrors,
+                Errors = s.HttpErrors + s.Timeouts + s.ConnectionErrors + s.ExtractionErrors,
                 s.P50Us,
                 s.P95Us,
                 s.P99Us,
@@ -164,7 +164,8 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
         run.Error,
         run.AgentSaturated,
         run.Verdict,
-        run.IsBaseline);
+        run.IsBaseline,
+        run.PeakArrivalsPerSecond);
 }
 
 public sealed record StartRunRequest([MaxLength(100)] string? Label);
@@ -188,7 +189,8 @@ public sealed record RunResponse(
     string? Error,
     bool AgentSaturated,
     RunVerdict? Verdict,
-    bool IsBaseline);
+    bool IsBaseline,
+    int? PeakArrivalsPerSecond);
 
 public sealed record RunPage(IReadOnlyList<RunResponse> Items, int Page, int PageSize, int Total);
 
@@ -210,6 +212,6 @@ public sealed record RunPoint(
     public static RunPoint From(RunSecond row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return Create(row.Second, row.ActiveVirtualUsers, row.Requests, row.HttpErrors + row.Timeouts + row.ConnectionErrors, row.P50Us, row.P95Us, row.P99Us, row.MaxUs);
+        return Create(row.Second, row.ActiveVirtualUsers, row.Requests, row.HttpErrors + row.Timeouts + row.ConnectionErrors + row.ExtractionErrors, row.P50Us, row.P95Us, row.P99Us, row.MaxUs);
     }
 }

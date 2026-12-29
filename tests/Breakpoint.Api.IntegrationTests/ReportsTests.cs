@@ -73,6 +73,24 @@ public sealed class ReportsTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task Missing_values_are_errors_in_the_report_and_the_chart()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (agent, runId) = await StartedRunAsync(h);
+        var rows = RunHarness.Second(0);
+        rows[0] = rows[0] with { Successes = 6, ExtractionErrors = 4 };
+        (await agent.MetricsAsync(runId, 0, rows)).EnsureSuccessStatusCode();
+        (await agent.FinishedAsync(runId, RunEndReason.Completed)).EnsureSuccessStatusCode();
+
+        var body = await (await ReportResponseAsync(h.User, runId)).Content.ReadAsStringAsync(Ct);
+        var series = await h.User.GetFromJsonAsync<RunHarness.PointDto[]>($"/api/runs/{runId}/series", RunHarness.Json, Ct);
+
+        Assert.Contains("\"extractionErrors\":4", body, StringComparison.Ordinal);
+        Assert.Contains("\"kind\":\"ExtractionError\"", body, StringComparison.Ordinal);
+        Assert.Equal((20, 4, 20.0), (series![0].Requests, series[0].Errors, series[0].ErrorRatePercent));
+    }
+
+    [Fact]
     public async Task A_completed_run_over_its_thresholds_fails_and_says_what_was_breached()
     {
         await using var h = await RunHarness.StartAsync(sql);
@@ -90,6 +108,40 @@ public sealed class ReportsTests(SqlServerFixture sql)
         Assert.Equal(0, report.Summary.FirstBreach!.StartSecond);
         Assert.Contains("missed p95 under 500 ms from the start", report.Summary.Sentence, StringComparison.Ordinal);
         Assert.Equal("Failed", (await h.GetRunAsync(runId)).Verdict);
+    }
+
+    [Fact]
+    public async Task A_step_over_its_own_limit_fails_a_run_that_is_fine_as_a_whole()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var created = await h.User.PostAsJsonAsync($"/api/projects/{h.ProjectId}/scenarios", new
+        {
+            name = "Step limits",
+            targetId = h.TargetId,
+            definition = new
+            {
+                steps = new object[]
+                {
+                    new { name = "List", path = "/a", thresholds = new { p95LatencyMs = 500 } },
+                    new { name = "Search", path = "/b", thresholds = new { p95LatencyMs = 50, maxErrorRatePercent = 1 } },
+                },
+                stages = new[] { new { durationSeconds = 30, targetVirtualUsers = 5 } },
+            },
+        }, Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var agent = await h.RegisterAgentAsync();
+        var run = await h.StartRunAsync((await created.Content.ReadFromJsonAsync<RunHarness.IdDto>(Ct))!.Id);
+        await agent.NextJobAsync();
+        await agent.StartedAsync(run.Id);
+        await PostSecondsAsync(agent, run.Id, 0, Enumerable.Range(0, 20));
+        (await agent.FinishedAsync(run.Id, RunEndReason.Completed)).EnsureSuccessStatusCode();
+
+        var report = await ReportAsync(h, run.Id);
+
+        Assert.Equal("Failed", report.Verdict);
+        Assert.True(report.Summary.HasThresholds);
+        Assert.Equal([("List", true), ("Search", false), ("Search", true)], report.Summary.Checks.Select(c => (c.StepName, c.Passed)));
+        Assert.EndsWith("Limits of single steps were missed: Search (p95 100 ms, limit 50 ms).", report.Summary.Sentence, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -196,7 +248,7 @@ public sealed class ReportsTests(SqlServerFixture sql)
 
     private sealed record StepDto(int StepIndex, string Name, StatsDto Stats);
 
-    private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed);
+    private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed, string? StepName = null);
 
     private sealed record WindowDto(int StartSecond, int Seconds, bool? MeetsThresholds);
 

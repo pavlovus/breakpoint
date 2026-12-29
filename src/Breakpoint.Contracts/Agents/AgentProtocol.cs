@@ -54,6 +54,9 @@ public sealed record StepSecond
     /// <summary>Answered with the expected status, but the body hit the 1 MB read cap (FR-06 AC3).</summary>
     public int BodyTooLarge { get; init; }
 
+    /// <summary>Answered with the expected status, but without a value the step has to extract (F-16).</summary>
+    public int ExtractionErrors { get; init; }
+
     /// <summary>Status code → count, for every response received.</summary>
     public IReadOnlyDictionary<int, int> StatusCodes { get; init; } = new Dictionary<int, int>();
 

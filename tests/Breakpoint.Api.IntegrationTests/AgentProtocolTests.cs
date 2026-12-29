@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Breakpoint.Contracts.Agents;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -149,6 +150,30 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task A_queued_run_that_is_locked_during_a_poll_is_handed_out_once_the_lock_is_gone()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var agent = await h.RegisterAgentAsync();
+        var run = await h.StartRunAsync();
+        await using var connection = new SqlConnection(sql.RunsConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var command = connection.CreateCommand();
+        command.Transaction = (SqlTransaction)transaction;
+        command.CommandText = "UPDATE [Runs] SET [Label] = N'locked', [Status] = [Status] WHERE [Id] = @id";
+        command.Parameters.AddWithValue("@id", run.Id);
+        await command.ExecuteNonQueryAsync(Ct);
+
+        // READPAST skips the locked row: an empty answer here does not mean the queue is empty.
+        var whileLocked = await agent.NextJobAsync();
+        await transaction.RollbackAsync(Ct);
+        var afterwards = await agent.NextJobAsync();
+
+        Assert.Null(whileLocked);
+        Assert.Equal(run.Id, afterwards?.RunId);
+    }
+
+    [Fact]
     public async Task Full_lifecycle_with_metrics_and_a_user_cancel()
     {
         await using var h = await RunHarness.StartAsync(sql);
@@ -237,6 +262,8 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
         return new()
         {
             { "counts don't add up", [valid[0] with { Requests = 11 }, valid[1]] },
+            { "extraction errors not in the total", [valid[0] with { ExtractionErrors = 1 }, valid[1]] },
+            { "negative extraction errors", [valid[0] with { ExtractionErrors = -1, Successes = 11 }, valid[1]] },
             { "histogram mismatch", [valid[0] with { Histogram = RunHarness.Second(0, requests: 3)[0].Histogram }, valid[1]] },
             { "unknown step", [valid[0], valid[1] with { StepIndex = 5 }] },
             { "missing step", [valid[0]] },

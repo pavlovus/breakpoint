@@ -30,6 +30,9 @@ public sealed class RunSecond
 
     public int BodyTooLarge { get; init; }
 
+    /// <summary>Counted as errors: a value a later step needs was not in the response (F-16).</summary>
+    public int ExtractionErrors { get; init; }
+
     public int P50Us { get; init; }
 
     public int P95Us { get; init; }

@@ -6,7 +6,8 @@ import { errorMessage } from '../components/format'
 import { PlusIcon } from '../components/icons'
 import { table } from '../components/table'
 import { Alert, Badge, Button, Card, Field, inputClass, QueryState } from '../components/ui'
-import { useCreateUser, useUsers } from './hooks'
+import { useMe } from '../auth/me'
+import { useCreateUser, useSetUserEnabled, useUsers } from './hooks'
 
 const schema = z.object({
   email: z.email('Enter a valid email address.').max(256),
@@ -18,10 +19,12 @@ const schema = z.object({
 
 type UserForm = z.infer<typeof schema>
 
-/** FR-01 AC2: registration is closed (ADR-027), so an admin creates every account. */
+/** Creates accounts (FR-01 AC2) and disables them, also those people registered themselves (F-22). */
 export function UsersPage() {
   const users = useUsers()
   const create = useCreateUser()
+  const setEnabled = useSetUserEnabled()
+  const me = useMe()
   const { register, handleSubmit, reset, formState } = useForm<UserForm>({
     resolver: zodResolver(schema),
     defaultValues: { email: '', displayName: '', password: '', isAdmin: false },
@@ -57,12 +60,13 @@ export function UsersPage() {
           {create.isError && !shownInline ? <Alert>{errorMessage(create.error)}</Alert> : null}
           {create.isSuccess ? (
             <Alert tone="success">
-              Account for <strong>{create.data.email}</strong> created. Breakpoint sends no email: give them the password yourself.
+              Account for <strong>{create.data.email}</strong> created. No email was sent: give them the password yourself.
             </Alert>
           ) : null}
         </form>
       </Card>
 
+      {setEnabled.isError ? <Alert>{errorMessage(setEnabled.error)}</Alert> : null}
       <QueryState isPending={users.isPending} error={users.error} />
       {users.data ? (
         <div className={table.wrap}>
@@ -73,6 +77,7 @@ export function UsersPage() {
                 <th scope="col" className={`${table.th} text-left`}>Email</th>
                 <th scope="col" className={`${table.th} text-left`}>Name</th>
                 <th scope="col" className={`${table.th} text-left`}>Role</th>
+                <th scope="col" className={table.th}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -80,7 +85,23 @@ export function UsersPage() {
                 <tr key={u.id} className={table.row}>
                   <th scope="row" className={`${table.td} text-left font-medium text-ink`}>{u.email}</th>
                   <td className={`${table.td} text-ink-soft`}>{u.displayName}</td>
-                  <td className={table.td}><Badge tone={u.roles.includes('Admin') ? 'accent' : 'neutral'} dot={false}>{u.roles.join(', ')}</Badge></td>
+                  <td className={table.td}><Badge tone={u.roles.includes('Admin') ? 'accent' : 'neutral'} dot={false}>{u.roles.join(', ')}</Badge>{u.isDisabled ? <span className="ml-2"><Badge tone="fail">Disabled</Badge></span> : null}</td>
+                  <td className={`${table.td} text-right`}>
+                    {u.id === me.data?.id ? null : (
+                      <Button
+                        variant="ghost"
+                        disabled={setEnabled.isPending}
+                        aria-label={`${u.isDisabled ? 'Enable' : 'Disable'} ${u.email}`}
+                        onClick={() => {
+                          if (u.isDisabled || window.confirm(`Disable ${u.email}? Their sessions, CI tokens and active runs stop. Their data stays.`)) {
+                            setEnabled.mutate({ id: u.id, enabled: u.isDisabled })
+                          }
+                        }}
+                      >
+                        {u.isDisabled ? 'Enable' : 'Disable'}
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

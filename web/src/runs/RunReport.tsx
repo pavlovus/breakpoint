@@ -4,6 +4,7 @@ import { formatCount, formatMs, formatPercent } from '../components/format'
 import { CheckIcon, CrossIcon, DashIcon } from '../components/icons'
 import { table } from '../components/table'
 import { QueryState } from '../components/ui'
+import { checkResult, formatMetric, inconclusiveReason, measured, methodNote, metricLabel, verdictTitle } from './reportText'
 
 const verdictTone = {
   Passed: { text: 'text-pass', disc: 'bg-pass text-white', bar: 'bg-pass', icon: <CheckIcon width={20} height={20} strokeWidth={2.2} /> },
@@ -11,18 +12,10 @@ const verdictTone = {
   Inconclusive: { text: 'text-warn', disc: 'bg-warn text-white', bar: 'bg-warn', icon: <DashIcon width={20} height={20} strokeWidth={2.4} /> },
 } as const
 
-const verdictTitle = {
-  Passed: 'Passed: the thresholds held',
-  Failed: 'Failed: thresholds were breached',
-  Inconclusive: 'Inconclusive',
-} as const
-
 type ThresholdCheck = RunReport['summary']['checks'][number]
 
 // Literal class names, so Tailwind sees them: as many columns as there are thresholds.
 const checkColumns: Record<number, string> = { 1: 'sm:grid-cols-1', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3' }
-
-const metricLabel = { P95LatencyMs: 'p95 latency', P99LatencyMs: 'p99 latency', ErrorRatePercent: 'Error rate' } as const
 
 /**
  * FR-08: the report of an ended run, shared by the owner's run page and the public shared view (F-15).
@@ -34,6 +27,8 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
   const { summary } = report
   const verdict = report.verdict ?? 'Inconclusive'
   const tone = verdictTone[verdict]
+  const runChecks = summary.checks.filter((c) => c.stepName == null)
+  const stepChecks = summary.checks.filter((c) => c.stepName != null)
 
   return (
     <section className="space-y-5" aria-label="Report">
@@ -47,20 +42,19 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
             <h2 className={`text-[15px] font-semibold ${tone.text}`}>{verdictTitle[verdict]}</h2>
             <p className="mt-1.5 max-w-[60ch] text-[1.3rem] leading-snug font-medium tracking-[-0.01em] text-pretty text-ink sm:text-[1.45rem]">{summary.sentence}</p>
             {verdict === 'Inconclusive' ? (
-              <p className="mt-3 max-w-[70ch] text-sm text-ink-soft">
-                {report.agentSaturated
-                  ? 'The load agent ran out of CPU during the run, so these numbers are unreliable.'
-                  : status === 'Completed'
-                    ? 'No requests completed, so there is nothing to judge.'
-                    : 'Only a run that completes as planned gets a pass or fail; the numbers below cover what did run.'}
-              </p>
+              <p className="mt-3 max-w-[70ch] text-sm text-ink-soft">{inconclusiveReason(status, report.agentSaturated)}</p>
             ) : null}
           </div>
         </div>
 
-        {summary.checks.length > 0 ? (
-          <ul className={`grid border-t border-rule-soft ${checkColumns[summary.checks.length] ?? 'sm:grid-cols-3'}`} aria-label="Thresholds">
-            {summary.checks.map((c, i) => <CheckItem key={c.metric} check={c} index={i} />)}
+        {runChecks.length > 0 ? (
+          <ul className={`grid border-t border-rule-soft ${checkColumns[runChecks.length] ?? 'sm:grid-cols-3'}`} aria-label="Thresholds">
+            {runChecks.map((c, i) => <CheckItem key={c.metric} check={c} index={i} />)}
+          </ul>
+        ) : null}
+        {stepChecks.length > 0 ? (
+          <ul className="grid gap-x-10 gap-y-1.5 border-t border-rule-soft px-6 py-4 text-sm sm:grid-cols-2 sm:px-7" aria-label="Limits of single steps">
+            {stepChecks.map((c) => <StepCheckItem key={`${c.stepIndex}-${c.metric}`} check={c} />)}
           </ul>
         ) : null}
       </div>
@@ -68,7 +62,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-rule bg-rule-soft sm:grid-cols-4">
         <Stat label="Requests" value={formatCount(summary.overall.requests)} />
         <Stat label="Requests/s (avg / max)" value={`${formatCount(summary.overall.averageRequestsPerSecond)} / ${formatCount(summary.overall.maxRequestsPerSecond)}`} />
-        <Stat label="Peak virtual users" value={formatCount(summary.overall.peakVirtualUsers)} />
+        <Stat label={summary.loadModel === 'Open' ? 'Peak users in progress' : 'Peak virtual users'} value={formatCount(summary.overall.peakVirtualUsers)} />
         <Stat label="Errors" value={`${formatCount(summary.overall.errors)} (${formatPercent(summary.overall.errorRatePercent)})`} />
         <Stat label="p50" value={formatMs(summary.overall.p50Ms)} />
         <Stat label="p95" value={formatMs(summary.overall.p95Ms)} emphasis />
@@ -81,12 +75,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
       <StepsTable report={report} />
       <ErrorsTable report={report} />
 
-      <p className="max-w-[95ch] text-xs leading-relaxed text-muted">
-        The capacity point is an estimate based on 10-second windows (two missed windows in a row count as a breach).
-        Load model: a fixed number of virtual users, each waiting for its answer before the next request (closed model);
-        when the target slows down, they send less, so latency under a fixed arrival rate would be higher (coordinated omission).
-        {summary.overall.bodyTooLarge > 0 ? ` ${formatCount(summary.overall.bodyTooLarge)} responses were larger than 1 MB and were timed up to that size.` : ''}
-      </p>
+      <p className="max-w-[95ch] text-xs leading-relaxed text-muted">{methodNote(summary)}</p>
     </section>
   )
 }
@@ -96,7 +85,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
  * so "how close" is visible, not only "pass or fail".
  */
 function CheckItem({ check: c, index }: { check: ThresholdCheck; index: number }) {
-  const format = c.metric === 'ErrorRatePercent' ? formatPercent : formatMs
+  const format = (value: number) => formatMetric(c.metric, value)
   const scale = c.limit > 0 ? c.limit * 1.5 : 1
   const fill = Math.min(Math.max(c.measured / scale, 0), 1)
   const delay: CSSProperties = { animationDelay: `${350 + index * 120}ms` }
@@ -114,6 +103,22 @@ function CheckItem({ check: c, index }: { check: ThresholdCheck; index: number }
       <span aria-hidden className="relative mt-3 block h-1.5 rounded-full bg-rule-soft">
         <span className={`absolute inset-y-0 left-0 origin-left animate-fill rounded-full ${c.passed ? 'bg-pass' : 'bg-fail'}`} style={{ width: `${fill * 100}%`, ...delay }} />
         <span className="absolute -top-1 bottom-[-4px] w-0.5 rounded-full bg-ink/45" style={{ left: `${(1 / 1.5) * 100}%` }} />
+      </span>
+    </li>
+  )
+}
+
+/** The limit of one step: one line, because a scenario can have thirty of them. */
+function StepCheckItem({ check: c }: { check: ThresholdCheck }) {
+  return (
+    <li className="flex items-baseline gap-2">
+      {c.passed ? <CheckIcon width={12} height={12} className="shrink-0 text-pass" /> : <CrossIcon width={12} height={12} className="shrink-0 text-fail" />}
+      <span className="min-w-0 flex-1 truncate" title={c.stepName ?? undefined}>
+        <span className="font-medium text-ink">{c.stepName}</span> <span className="text-muted">{metricLabel[c.metric]}</span>
+      </span>
+      <span className="whitespace-nowrap tabular-nums">
+        <span className={`font-semibold ${c.passed ? 'text-pass' : 'text-fail'}`}>{measured(c)}</span>{' '}
+        <span className="text-xs text-muted">{checkResult(c)} {formatMetric(c.metric, c.limit)}</span>
       </span>
     </li>
   )

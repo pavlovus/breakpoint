@@ -3,7 +3,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -12,7 +14,7 @@ namespace Breakpoint.Api.Features.Targets;
 
 [ApiController]
 public sealed class TargetsController(
-    AppDbContext db, TargetVerifier verifier, IOptions<TargetOptions> options, TimeProvider clock) : ControllerBase
+    AppDbContext db, TargetVerifier verifier, IOptions<TargetOptions> options, IOptions<Quotas> quotas, TimeProvider clock) : ControllerBase
 {
     public const string VerifyRateLimitPolicy = "verify";
 
@@ -57,6 +59,11 @@ public sealed class TargetsController(
             return Problem(statusCode: StatusCodes.Status409Conflict, title: $"{origin} is already a target of this project.");
         }
 
+        if (await db.Targets.CountAsync(t => t.ProjectId == projectId, cancellationToken) >= quotas.Value.MaxTargetsPerProject)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: $"A project can have at most {quotas.Value.MaxTargetsPerProject} targets. Delete one first.");
+        }
+
         var target = new Target
         {
             ProjectId = projectId,
@@ -82,13 +89,15 @@ public sealed class TargetsController(
     /// <summary>
     /// "Verify now" (FR-03 AC3). Always answers 200 with the updated target; a failed attempt clears an
     /// earlier verification (ownership may have changed) and carries the reason in <c>lastVerificationError</c>.
+    /// Without a body, or without a method in it, the target keeps its method.
     /// </summary>
     [HttpPost("api/targets/{id:guid}/verify")]
     [EnableRateLimiting(VerifyRateLimitPolicy)]
     [ProducesResponseType<TargetResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
-    public async Task<ActionResult<TargetResponse>> Verify(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<TargetResponse>> Verify(
+        Guid id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] VerifyTargetRequest? request, CancellationToken cancellationToken)
     {
         var target = await db.Targets.SingleOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (target is null)
@@ -96,7 +105,8 @@ public sealed class TargetsController(
             return NotFound();
         }
 
-        var result = await verifier.VerifyAsync(target.Origin, target.VerificationToken, cancellationToken);
+        target.VerificationMethod = request?.Method ?? target.VerificationMethod;
+        var result = await verifier.VerifyAsync(target.Origin, target.VerificationToken, target.VerificationMethod, cancellationToken);
         var now = clock.GetUtcNow();
         target.LastVerificationAttemptAt = now;
         target.LastVerificationError = result.Error;
@@ -163,7 +173,7 @@ public sealed class TargetsController(
             target.VerificationExpiresAt,
             target.LastVerificationAttemptAt,
             target.LastVerificationError,
-            new VerificationInstructions(target.Origin + TargetVerifier.FilePath, target.VerificationToken),
+            new VerificationInstructions(target.VerificationMethod, target.Origin + TargetVerifier.FilePath, target.VerificationToken, TargetVerifier.DnsName(target.Origin)),
             target.AppInsightsResourceId);
     }
 }
@@ -179,8 +189,13 @@ public enum TargetStatus
     Expired,
 }
 
-/// <summary>What to publish where (FR-03 AC7). The file must contain <see cref="FileContent"/>.</summary>
-public sealed record VerificationInstructions(string FileUrl, string FileContent);
+public sealed record VerifyTargetRequest([EnumDataType(typeof(VerificationMethod))] VerificationMethod? Method);
+
+/// <summary>
+/// What to publish where (FR-03 AC7). The file, or the TXT record <see cref="DnsName"/> (null: not possible for this
+/// target), must contain <see cref="FileContent"/>. <see cref="Method"/>: the one used last.
+/// </summary>
+public sealed record VerificationInstructions(VerificationMethod Method, string FileUrl, string FileContent, string? DnsName);
 
 public sealed record TargetResponse(
     Guid Id,

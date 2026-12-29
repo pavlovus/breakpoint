@@ -32,6 +32,8 @@ export const ChevronDownIcon = (p: P) => <Icon {...p}><path d="M3.5 6 8 10.5 12.
 export const ArrowUpIcon = (p: P) => <Icon {...p}><path d="M8 13V3.5M4 7.5l4-4 4 4" /></Icon>
 export const ArrowDownIcon = (p: P) => <Icon {...p}><path d="M8 3v9.5M4 8.5l4 4 4-4" /></Icon>
 export const ExternalIcon = (p: P) => <Icon {...p}><path d="M6 3.5H3.5v9h9V10M9 3h4v4M13 3 7.5 8.5" /></Icon>
+export const DownloadIcon = (p: P) => <Icon {...p}><path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.2h10" /></Icon>
+export const PrintIcon = (p: P) => <Icon {...p}><path d="M4.5 6V2.5h7V6M4.5 11.5H3v-5.5h10v5.5h-1.5M4.5 9.5h7v4h-7z" /></Icon>
 export const CopyIcon = (p: P) => <Icon {...p}><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" /><path d="M10.5 3.5V3A1 1 0 0 0 9.5 2H4a1 1 0 0 0-1 1v5.5a1 1 0 0 0 1 1h.5" /></Icon>
 export const CheckIcon = (p: P) => <Icon {...p}><path d="m3.5 8.5 3 3 6-7" /></Icon>
 export const CrossIcon = (p: P) => <Icon {...p}><path d="m4 4 8 8M12 4l-8 8" /></Icon>

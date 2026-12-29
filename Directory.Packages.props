@@ -10,11 +10,14 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <PackageVersion Include="DnsClient" Version="1.8.0" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="Hosting / telemetry">
     <PackageVersion Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
+    <!-- The version the AspNetCore package above brings, so both apps export alike. -->
+    <PackageVersion Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.8.3" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />
   </ItemGroup>

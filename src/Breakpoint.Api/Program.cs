@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Features.Agents;
 using Breakpoint.Api.Features.Ci;
+using Breakpoint.Api.Features.Registration;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Features.Scenarios;
 using Breakpoint.Api.Features.Sharing;
@@ -38,16 +39,25 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSignalR()
     .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
+// The OpenAPI document is built from these options, not from those of the controllers above. Without them it would describe
+// enums as integers and numbers as "number or string", and the SPA types generated from it would be wrong (ADR-060).
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+});
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("sql", tags: ["ready"]);
 
-builder.Services.AddPlatformAuth(builder.Configuration);
+builder.Services.AddPlatformAuth(builder.Configuration, builder.Environment);
 // Encrypts auth cookies and secret scenario headers. The name is pinned: by default it is the app's folder, and the
 // stored secrets would become unreadable if that ever changed (ADR-046).
 builder.Services.AddDataProtection().SetApplicationName("breakpoint");
 builder.Services.AddSingleton<ScenarioSecrets>();
+builder.Services.AddRegistration(builder.Configuration, builder.Environment);
+builder.Services.Configure<Quotas>(builder.Configuration.GetSection(Quotas.Section));
 builder.Services.AddTargets(builder.Configuration, builder.Environment);
 builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.AddCi();

@@ -16,6 +16,7 @@ public sealed class Target
     /// <summary>Not a secret (it gets published on the target), but random so nobody else can claim the origin.</summary>
     public required string VerificationToken { get; init; }
 
+    /// <summary>What the owner chose last; the re-check before every run uses it too.</summary>
     public VerificationMethod VerificationMethod { get; set; } = VerificationMethod.HttpFile;
 
     public DateTimeOffset? VerifiedAt { get; set; }
@@ -39,4 +40,7 @@ public sealed class Target
 public enum VerificationMethod
 {
     HttpFile,
+
+    /// <summary>A DNS TXT record plus a valid certificate on the origin (F-17, ADR-052).</summary>
+    DnsTxt,
 }

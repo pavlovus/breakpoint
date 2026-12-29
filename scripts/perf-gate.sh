@@ -5,7 +5,10 @@
 #   BREAKPOINT_URL=https://app-breakpoint-pv7002.azurewebsites.net BREAKPOINT_CI_TOKEN=bp_... \
 #     scripts/perf-gate.sh <scenarioId> [label]
 #
-# Exit codes: 0 = Passed; 1 = Failed (thresholds breached); 2 = Inconclusive or error (run cancelled, failed or
+# With PERF_GATE_MAX_P95_REGRESSION=<percent> the gate also fails when p95 is more than that much above the scenario's
+# baseline run (FR-09 AC3). Without a baseline there is nothing to compare, and only the thresholds count.
+#
+# Exit codes: 0 = Passed; 1 = Failed (thresholds breached or slower than the baseline allows); 2 = Inconclusive or error (run cancelled, failed or
 # timed out, start refused, token refused, API unreachable).
 # When it gives up waiting (planned duration + PERF_GATE_EXTRA_SECONDS) or the pipeline cancels the step
 # (SIGINT/SIGTERM), it cancels its run first: load never goes on without someone watching it.
@@ -30,6 +33,12 @@ token="${BREAKPOINT_CI_TOKEN:-}"
 [[ -n "$token" && "$token" != '$('* ]] || fail "BREAKPOINT_CI_TOKEN is not set (map the secret pipeline variable into the step's env)"
 # The token goes into a curl config line below: only the characters a real token has, so nothing can be injected.
 [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]] || fail "BREAKPOINT_CI_TOKEN does not look like a CI token (bp_...)"
+MAX_REGRESSION="${PERF_GATE_MAX_P95_REGRESSION:-}"
+# As above: an undefined pipeline variable means "not wanted" here, because this check is optional.
+[[ "$MAX_REGRESSION" != '$('* ]] || MAX_REGRESSION=""
+[[ -z "$MAX_REGRESSION" || "$MAX_REGRESSION" =~ ^[0-9]{1,3}(\.[0-9]+)?$ ]] ||
+  fail "PERF_GATE_MAX_P95_REGRESSION must be a percentage like 15 or 7.5, got '$MAX_REGRESSION'"
+readonly MAX_REGRESSION
 command -v curl >/dev/null || fail "curl is required"
 command -v jq >/dev/null || fail "jq is required"
 
@@ -112,7 +121,7 @@ while :; do
   # In the background + wait: a signal is handled at once instead of after the sleep.
   sleep "$POLL_SECONDS" &
   wait $!
-  call GET "/api/ci/runs/$RUN_ID"
+  call GET "/api/ci/runs/$RUN_ID${MAX_REGRESSION:+?maxP95RegressionPercent=$MAX_REGRESSION}"
   case "$STATUS" in
     200) ;;
     000 | 429 | 5??)
@@ -144,11 +153,26 @@ jq -r '
     | "Summary:  \(.sentence)",
       "Requests: \(.requests) (\(.averageRequestsPerSecond) req/s on average, peak \(.peakVirtualUsers) virtual users), \(.errorRatePercent) % errors",
       "Latency:  p95 \(.p95Ms) ms, p99 \(.p99Ms) ms",
-      (.checks[] | "Check:    \(if .passed then "PASS" else "FAIL" end) \(.metric) = \(.measured) (limit \(.limit))")),
+      (.checks[] | "Check:    \(if .passed then "PASS" else "FAIL" end) \(if .stepName then "[\(.stepName)] " else "" end)\(.metric) = \(if .noData then "no requests" else .measured end) (limit \(.limit))")),
+  (.baseline // empty
+    | if .runId == null then "Baseline: none marked for this scenario; nothing to compare with"
+      else "Baseline: \(if .passed then "PASS" else "FAIL" end) p95 was \(.p95Ms) ms\(if .changePercent == null then "" else ", change \(.changePercent) %" end) (limit +\(.maxRegressionPercent) %)",
+        (if .scenarioChanged then "Note:     the scenario was edited after its baseline run; mark a new baseline to compare like with like" else empty end)
+      end),
   "Report:   \(.reportUrl)"' <<<"$BODY"
 
 case "$(jq -r '.verdict // empty' <<<"$BODY")" in
   Passed)
+    if [[ -n "$MAX_REGRESSION" ]]; then
+      case "$(jq -r '.baseline.passed' <<<"$BODY")" in
+        true) ;;
+        false)
+          error "performance gate FAILED: p95 is more than $MAX_REGRESSION % above the baseline"
+          exit 1
+          ;;
+        *) fail "the platform did not compare the run with its baseline" ;;
+      esac
+    fi
     log "PASSED"
     exit 0
     ;;

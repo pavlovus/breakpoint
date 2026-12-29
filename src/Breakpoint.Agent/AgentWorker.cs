@@ -70,7 +70,8 @@ public sealed partial class AgentWorker(
 
 /// <summary>FR-11 AC3: every ~10 s, version, CPU, memory, open sockets and the current run.</summary>
 public sealed partial class HeartbeatService(
-    ControlPlaneClient controlPlane, AgentStatus status, IOptions<AgentOptions> options, TimeProvider time, ILogger<HeartbeatService> logger)
+    ControlPlaneClient controlPlane, AgentStatus status, AgentTelemetry telemetry, IOptions<AgentOptions> options, TimeProvider time,
+    ILogger<HeartbeatService> logger)
     : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -83,6 +84,7 @@ public sealed partial class HeartbeatService(
             {
                 var heartbeat = new Contracts.Agents.HeartbeatRequest(
                     AgentVersion.Current, Math.Round(cpu.Sample(), 1), CpuSampler.WorkingSetMegabytes(), OpenTcpConnections(), status.CurrentRunId);
+                telemetry.Heartbeat(heartbeat);
                 await controlPlane.HeartbeatAsync(heartbeat, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

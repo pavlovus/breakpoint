@@ -25,6 +25,11 @@ public sealed record SecondSample
 
     public int BodyTooLarge { get; init; }
 
+    public int ExtractionErrors { get; init; }
+
+    /// <summary>The one definition of an error, for totals and windows alike.</summary>
+    public int Errors => HttpErrors + Timeouts + ConnectionErrors + ExtractionErrors;
+
     public IReadOnlyDictionary<int, int> StatusCodes { get; init; } = new Dictionary<int, int>();
 
     public ReadOnlyMemory<byte> Histogram { get; init; }
@@ -42,6 +47,9 @@ public enum ErrorKind
     HttpError,
     Timeout,
     ConnectionError,
+
+    /// <summary>The expected status, but without a value a later step needs (F-16).</summary>
+    ExtractionError,
 }
 
 public enum ThresholdMetric
@@ -52,7 +60,7 @@ public enum ThresholdMetric
 }
 
 /// <summary>
-/// Totals of the whole run or of one step. Errors = HTTP errors + timeouts + connection errors; a body that hit
+/// Totals of the whole run or of one step. Errors = HTTP errors + timeouts + connection errors + extraction errors; a body that hit
 /// the read cap is a success with a flag. Latencies in µs; <c>Seconds</c> = seconds with data.
 /// </summary>
 public sealed record RunStats(
@@ -62,6 +70,7 @@ public sealed record RunStats(
     long Timeouts,
     long ConnectionErrors,
     long BodyTooLarge,
+    long ExtractionErrors,
     int Seconds,
     int MaxRequestsPerSecond,
     int PeakVirtualUsers,
@@ -72,7 +81,7 @@ public sealed record RunStats(
     long MaxUs,
     IReadOnlyDictionary<int, long> StatusCodes)
 {
-    public long Errors => HttpErrors + Timeouts + ConnectionErrors;
+    public long Errors => HttpErrors + Timeouts + ConnectionErrors + ExtractionErrors;
 
     public double ErrorRatePercent => Requests == 0 ? 0 : 100.0 * Errors / Requests;
 
@@ -87,12 +96,32 @@ public sealed record StepStats(int StepIndex, string Name, string Method, string
 /// </summary>
 public sealed record ErrorGroup(int StepIndex, string StepName, ErrorKind Kind, int? StatusCode, long Count, int FirstSecond);
 
-/// <summary>A threshold of the scenario against the whole run (latency in ms, error rate in %).</summary>
-public sealed record ThresholdCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed);
+/// <summary>
+/// A threshold against what was measured (latency in ms, error rate in %): of the whole run, or of the step
+/// <see cref="StepIndex"/>. A step that never sent a request (<see cref="NoData"/>) fails its checks: a limit nobody
+/// measured was not met.
+/// </summary>
+public sealed record ThresholdCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed)
+{
+    public int? StepIndex { get; init; }
+
+    public string? StepName { get; init; }
+
+    public bool NoData { get; init; }
+}
+
+/// <summary>
+/// Open model (ADR-051): users planned to arrive while the run lasted, and those whose first request was answered or
+/// failed. The others were still waiting, for a free virtual user or for that answer.
+/// </summary>
+public sealed record ArrivalStats(long Planned, long Served);
 
 public sealed record RunAnalysis(
     RunStats Overall, IReadOnlyList<StepStats> Steps, IReadOnlyList<ErrorGroup> Errors, IReadOnlyList<ThresholdCheck> Checks, CapacityResult Capacity)
 {
+    /// <summary>Null in the closed model.</summary>
+    public ArrivalStats? Arrivals { get; init; }
+
     public bool HasData => Overall.Requests > 0;
 
     /// <summary>True also when there are no thresholds: nothing was breached.</summary>
@@ -124,7 +153,8 @@ public static class RunAnalyzer
         var perStep = steps.Select(_ => new Accumulator()).ToArray();
         var errors = new Dictionary<(int Step, ErrorKind Kind, int? Code), (long Count, int FirstSecond)>();
         var windows = new List<AnalysisWindow>();
-        var window = new WindowAccumulator();
+        var window = new WindowAccumulator(scenario);
+        var lastSecond = -1;
 
         var bySecond = samples.Where(s => s.StepIndex >= 0 && s.StepIndex < steps.Count).GroupBy(s => s.Second).OrderBy(g => g.Key);
         foreach (var second in bySecond)
@@ -135,6 +165,7 @@ public static class RunAnalyzer
                 window.CloseInto(windows);
             }
 
+            lastSecond = second.Key;
             window.Start = windowStart;
             var requests = 0;
             var virtualUsers = 0;
@@ -170,8 +201,13 @@ public static class RunAnalyzer
                 .OrderByDescending(s => s.Stats.P95Us).ThenBy(s => s.StepIndex)],
             [.. errors.Select(e => new ErrorGroup(e.Key.Step, steps[e.Key.Step].Name, e.Key.Kind, e.Key.Code, e.Value.Count, e.Value.FirstSecond))
                 .OrderByDescending(e => e.Count).ThenBy(e => e.FirstSecond).ThenBy(e => e.StepIndex)],
-            Checks(scenario.Thresholds, overallStats),
-            CapacityAnalyzer.Analyze(windows, scenario.Thresholds, maxRequestsPerSecond));
+            [.. Checks(scenario.Thresholds, overallStats), .. steps.SelectMany((step, i) => StepChecks(step, i, perStep[i].ToStats()))],
+            CapacityAnalyzer.Analyze(windows, scenario.Thresholds, maxRequestsPerSecond))
+        {
+            Arrivals = scenario.LoadModel == LoadModel.Open && perStep.Length > 0
+                ? new ArrivalStats((long)Math.Round(LoadProfile.ArrivalsUntil(scenario.Stages, lastSecond + 1)), perStep[0].Requests)
+                : null,
+        };
     }
 
     /// <summary>"HTTP 503", "timeouts", ... as the report sentence names the dominant error.</summary>
@@ -179,6 +215,7 @@ public static class RunAnalyzer
     {
         ErrorKind.Timeout => "timeouts",
         ErrorKind.ConnectionError => "connection errors",
+        ErrorKind.ExtractionError => "responses without an expected value",
         _ when statusCode is null or 0 => "an unusual HTTP status",
         _ => $"HTTP {statusCode}",
     };
@@ -195,6 +232,11 @@ public static class RunAnalyzer
             yield return (ErrorKind.ConnectionError, null, row.ConnectionErrors);
         }
 
+        if (row.ExtractionErrors > 0)
+        {
+            yield return (ErrorKind.ExtractionError, null, row.ExtractionErrors);
+        }
+
         if (row.HttpErrors > 0)
         {
             foreach (var (code, count) in row.StatusCodes)
@@ -207,22 +249,29 @@ public static class RunAnalyzer
         }
     }
 
-    private static List<ThresholdCheck> Checks(ScenarioThresholds? thresholds, RunStats overall)
+    private static IEnumerable<ThresholdCheck> StepChecks(ScenarioStep step, int index, RunStats stats)
+    {
+        var noData = stats.Requests == 0;
+        return Checks(step.Thresholds, stats)
+            .Select(c => c with { Passed = c.Passed && !noData, StepIndex = index, StepName = step.Name, NoData = noData });
+    }
+
+    private static List<ThresholdCheck> Checks(ScenarioThresholds? thresholds, RunStats stats)
     {
         var checks = new List<ThresholdCheck>();
         if (thresholds?.P95LatencyMs is { } p95)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.P95LatencyMs, p95, overall.P95Us / 1000.0, overall.P95Us <= p95 * 1000));
+            checks.Add(new ThresholdCheck(ThresholdMetric.P95LatencyMs, p95, stats.P95Us / 1000.0, stats.P95Us <= p95 * 1000));
         }
 
         if (thresholds?.P99LatencyMs is { } p99)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.P99LatencyMs, p99, overall.P99Us / 1000.0, overall.P99Us <= p99 * 1000));
+            checks.Add(new ThresholdCheck(ThresholdMetric.P99LatencyMs, p99, stats.P99Us / 1000.0, stats.P99Us <= p99 * 1000));
         }
 
         if (thresholds?.MaxErrorRatePercent is { } errors)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.ErrorRatePercent, errors, overall.ErrorRatePercent, overall.ErrorRatePercent <= errors));
+            checks.Add(new ThresholdCheck(ThresholdMetric.ErrorRatePercent, errors, stats.ErrorRatePercent, stats.ErrorRatePercent <= errors));
         }
 
         return checks;
@@ -232,8 +281,10 @@ public static class RunAnalyzer
     {
         private readonly LatencyHistogram _histogram = new();
         private readonly SortedDictionary<int, long> _statusCodes = [];
-        private long _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge;
+        private long _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _extractionErrors;
         private int _seconds, _maxRequestsPerSecond, _peakVirtualUsers;
+
+        public long Requests => _requests;
 
         public void AddCounts(SecondSample row)
         {
@@ -243,6 +294,7 @@ public static class RunAnalyzer
             _timeouts += row.Timeouts;
             _connectionErrors += row.ConnectionErrors;
             _bodyTooLarge += row.BodyTooLarge;
+            _extractionErrors += row.ExtractionErrors;
             foreach (var (code, count) in row.StatusCodes)
             {
                 _statusCodes[code] = _statusCodes.GetValueOrDefault(code) + count;
@@ -259,13 +311,13 @@ public static class RunAnalyzer
         }
 
         public RunStats ToStats() => new(
-            _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _seconds, _maxRequestsPerSecond, _peakVirtualUsers,
+            _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _extractionErrors, _seconds, _maxRequestsPerSecond, _peakVirtualUsers,
             _histogram.ValueAtPercentile(50), _histogram.ValueAtPercentile(90), _histogram.ValueAtPercentile(95), _histogram.ValueAtPercentile(99),
             _histogram.MaxValue, _statusCodes);
     }
 
     /// <summary>Collects one 10 s window; reuses its histogram for the next one.</summary>
-    private sealed class WindowAccumulator
+    private sealed class WindowAccumulator(ScenarioDefinition scenario)
     {
         private readonly LatencyHistogram _histogram = new();
         private readonly Dictionary<(ErrorKind, int?), long> _errors = [];
@@ -279,7 +331,7 @@ public static class RunAnalyzer
         public void Add(SecondSample row, int? expectedStatus)
         {
             _requests += row.Requests;
-            _errorCount += row.HttpErrors + row.Timeouts + row.ConnectionErrors;
+            _errorCount += row.Errors;
             _histogram.AddEncoded(row.Histogram.Span);
             foreach (var (kind, code, count) in Errors(row, expectedStatus))
             {
@@ -293,6 +345,12 @@ public static class RunAnalyzer
             _virtualUserSeconds += virtualUsers;
         }
 
+        private double PlannedArrivalsPerSecond()
+        {
+            var end = Math.Min(Start + CapacityAnalyzer.WindowSeconds, scenario.TotalDurationSeconds);
+            return end <= Start ? 0 : (LoadProfile.ArrivalsUntil(scenario.Stages, end) - LoadProfile.ArrivalsUntil(scenario.Stages, Start)) / (end - Start);
+        }
+
         /// <summary>Adds the window unless it is too short to judge or nothing happened in it, then starts over.</summary>
         public void CloseInto(List<AnalysisWindow> windows)
         {
@@ -304,6 +362,7 @@ public static class RunAnalyzer
                     _histogram.ValueAtPercentile(95), _histogram.ValueAtPercentile(99))
                 {
                     TopError = top is { } t ? Describe(t.Item1, t.Item2) : null,
+                    ArrivalsPerSecond = scenario.LoadModel == LoadModel.Open ? PlannedArrivalsPerSecond() : null,
                 });
             }
 

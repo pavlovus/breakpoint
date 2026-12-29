@@ -10,6 +10,7 @@ namespace Breakpoint.Engine.Analysis;
 /// </summary>
 public static class ReportSentence
 {
+    private const int MaxMissedLimits = 3;
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     public static string Build(RunAnalysis analysis, string targetName, ScenarioThresholds? thresholds)
@@ -25,16 +26,23 @@ public static class ReportSentence
         string sentence;
         if (conditions is null)
         {
-            var peak = capacity.Windows.MaxBy(w => (w.AverageVirtualUsers, w.RequestsPerSecond));
-            var (users, rps) = peak is null
-                ? (analysis.Overall.PeakVirtualUsers, analysis.Overall.AverageRequestsPerSecond)
-                : (peak.AverageVirtualUsers, peak.RequestsPerSecond);
-            sentence = $"{targetName} reached ~{Count(users)} virtual users (~{Count(rps)} req/s) with p95 {Latency(analysis.Overall.P95Us)} over the whole run. "
-                + "No thresholds were set, so there is no pass/fail verdict.";
+            var peak = capacity.Windows.MaxBy(w => (w.Load, w.RequestsPerSecond));
+            var reached = peak is null
+                ? $"~{Count(analysis.Overall.PeakVirtualUsers)} virtual users (~{Count(analysis.Overall.AverageRequestsPerSecond)} req/s)"
+                : Load(peak);
+            sentence = $"{targetName} reached {reached} with p95 {Latency(analysis.Overall.P95Us)} over the whole run.";
+            if (analysis.Checks.Count == 0)
+            {
+                sentence += " No thresholds were set, so there is no pass/fail verdict.";
+            }
+            else if (analysis.ThresholdsMet)
+            {
+                sentence += " Every step stayed within its own limits.";
+            }
         }
         else if (capacity.CapacityPoint is { } point && capacity.FirstBreach is { } breach)
         {
-            sentence = $"{targetName} handled up to {Load(point)} with {conditions}. Above that, at ~{Count(breach.AverageVirtualUsers)} virtual users, {Breach(breach, thresholds!)}.";
+            sentence = $"{targetName} handled up to {Load(point)} with {conditions}. Above that, at {Users(breach)}, {Breach(breach, thresholds!)}.";
         }
         else if (capacity.CapacityPoint is { } held)
         {
@@ -42,18 +50,32 @@ public static class ReportSentence
         }
         else if (capacity.FirstBreach is { } early)
         {
-            sentence = $"{targetName} missed {conditions} from the start: at ~{Count(early.AverageVirtualUsers)} virtual users, {Breach(early, thresholds!)}.";
+            sentence = $"{targetName} missed {conditions} from the start: at {Users(early)}, {Breach(early, thresholds!)}.";
         }
         else
         {
             sentence = "The run was too short or too uneven for a capacity estimate (it needs at least two 10-second windows in a row).";
         }
 
+        // The capacity above is judged by the limits of the whole run; a step can miss its own without them noticing.
+        var missed = analysis.Checks.Where(c => c.StepName is not null && !c.Passed).ToList();
+        if (missed.Count > 0)
+        {
+            var more = missed.Count > MaxMissedLimits ? $" and {missed.Count - MaxMissedLimits} more" : string.Empty;
+            sentence += $" Limits of single steps were missed: {string.Join(", ", missed.Take(MaxMissedLimits).Select(Missed))}{more}.";
+        }
+
         if (capacity.Saturation is { } saturation)
         {
             sentence += saturation.AtRateCap
                 ? $" Throughput reached the platform's cap of {saturation.RateCap} req/s, so the target may handle more than this run shows."
-                : $" Throughput plateaued at ~{Count(saturation.PlateauRequestsPerSecond)} req/s from ~{Count(saturation.FromVirtualUsers)} virtual users: the target (or one of its dependencies) is saturated.";
+                : $" Throughput plateaued at ~{Count(saturation.PlateauRequestsPerSecond)} req/s from {Users(saturation.FromLoad, analysis.Arrivals is not null)}: the target (or one of its dependencies) is saturated.";
+        }
+
+        // Within 5 % is what is on its way at any moment; more means users were left waiting.
+        if (analysis.Arrivals is { } arrivals && arrivals.Served < arrivals.Planned * 0.95)
+        {
+            sentence += $" Only {arrivals.Served.ToString("N0", Invariant)} of the {arrivals.Planned.ToString("N0", Invariant)} planned users were served; the others were still waiting at the end.";
         }
 
         return sentence;
@@ -72,8 +94,23 @@ public static class ReportSentence
         };
     }
 
+    /// <summary>"Search (p95 1.2 s, limit 500 ms)".</summary>
+    private static string Missed(ThresholdCheck check) => check.NoData
+        ? $"{check.StepName} (no requests)"
+        : check.Metric switch
+        {
+            ThresholdMetric.ErrorRatePercent => $"{check.StepName} ({Percent(check.Measured)} % errors, limit {Percent(check.Limit)} %)",
+            ThresholdMetric.P99LatencyMs => $"{check.StepName} (p99 {LatencyMs(check.Measured)}, limit {LatencyMs(check.Limit)})",
+            _ => $"{check.StepName} (p95 {LatencyMs(check.Measured)}, limit {LatencyMs(check.Limit)})",
+        };
+
     private static string Load(AnalysisWindow window) =>
-        $"~{Count(window.AverageVirtualUsers)} virtual users (~{Count(window.RequestsPerSecond)} req/s)";
+        $"{Users(window)} (~{Count(window.RequestsPerSecond)} req/s)";
+
+    private static string Users(AnalysisWindow window) => Users(window.Load, window.ArrivalsPerSecond is not null);
+
+    private static string Users(double load, bool open) =>
+        open ? $"~{(load < 10 ? load.ToString("0.#", Invariant) : Count(load))} new users/s" : $"~{Count(load)} virtual users";
 
     private static string Count(double value) => Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", Invariant);
 

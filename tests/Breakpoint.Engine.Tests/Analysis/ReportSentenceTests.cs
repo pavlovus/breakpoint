@@ -13,7 +13,7 @@ public sealed class ReportSentenceTests
 
     private static RunAnalysis Analysis(IReadOnlyList<AnalysisWindow> windows, ScenarioThresholds? thresholds, long requests = 1000, int rateCap = 1000)
     {
-        var overall = new RunStats(requests, requests, 0, 0, 0, 0, 60, 300, 200, 100_000, 200_000, 250_000, 400_000, 900_000, new Dictionary<int, long>());
+        var overall = new RunStats(requests, requests, 0, 0, 0, 0, 0, 60, 300, 200, 100_000, 200_000, 250_000, 400_000, 900_000, new Dictionary<int, long>());
         return new RunAnalysis(overall, [], [], [], CapacityAnalyzer.Analyze(windows, thresholds, rateCap));
     }
 
@@ -64,6 +64,41 @@ public sealed class ReportSentenceTests
     }
 
     [Fact]
+    public void Missed_step_limits_are_named_after_the_capacity()
+    {
+        static ThresholdCheck Check(string step, ThresholdMetric metric, double limit, double measured, bool passed = false, bool noData = false) =>
+            new(metric, limit, measured, passed) { StepName = step, NoData = noData };
+        var analysis = Analysis([W(0, 10, 50, 100), W(1, 20, 100, 110)], Slo) with
+        {
+            Checks =
+            [
+                new ThresholdCheck(ThresholdMetric.P95LatencyMs, 500, 110, true),
+                Check("Home", ThresholdMetric.P95LatencyMs, 500, 90, passed: true),
+                Check("Search", ThresholdMetric.P95LatencyMs, 500, 1200),
+                Check("Search", ThresholdMetric.ErrorRatePercent, 0.5, 2),
+                Check("Order", ThresholdMetric.P99LatencyMs, 500, 0, noData: true),
+                Check("Pay", ThresholdMetric.P99LatencyMs, 500, 700),
+            ],
+        };
+
+        Assert.EndsWith(
+            "at the load tested. Limits of single steps were missed: Search (p95 1.2 s, limit 500 ms), Search (2 % errors, limit 0.5 %), Order (no requests) and 1 more.",
+            ReportSentence.Build(analysis, Host, Slo),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void With_step_limits_only_there_is_a_verdict()
+    {
+        var analysis = Analysis([W(0, 10, 40, 100), W(1, 30, 120, 100)], null) with
+        {
+            Checks = [new ThresholdCheck(ThresholdMetric.P95LatencyMs, 500, 100, true) { StepName = "Home" }],
+        };
+
+        Assert.EndsWith("over the whole run. Every step stayed within its own limits.", ReportSentence.Build(analysis, Host, null), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_plateau_at_the_rate_cap_blames_the_cap_not_the_target()
     {
         var sentence = ReportSentence.Build(Analysis([W(0, 100, 290, 100), W(1, 150, 299, 100), W(2, 200, 300, 100)], Slo, rateCap: 300), Host, Slo);
@@ -97,4 +132,25 @@ public sealed class ReportSentenceTests
     [InlineData(12_000_000, "12 s")]
     public void Latencies_are_written_for_people(long microseconds, string expected) =>
         Assert.Equal(expected, ReportSentence.Latency(microseconds));
+
+    [Fact]
+    public void The_open_model_speaks_of_new_users_per_second_and_of_those_not_served()
+    {
+        AnalysisWindow Open(int index, double arrivals, int rps, long p95Ms) => W(index, 200, rps, p95Ms) with { ArrivalsPerSecond = arrivals };
+        var analysis = Analysis([Open(0, 7.5, 15, 120), Open(1, 60, 80, 1900), Open(2, 60, 80, 4000)], Slo) with { Arrivals = new ArrivalStats(1_200, 900) };
+
+        var sentence = ReportSentence.Build(analysis, "Shop", Slo);
+
+        Assert.StartsWith("Shop handled up to ~7.5 new users/s (~15 req/s) with", sentence, StringComparison.Ordinal);
+        Assert.Contains("Above that, at ~60 new users/s, p95 rose to 1.9 s", sentence, StringComparison.Ordinal);
+        Assert.EndsWith("Only 900 of the 1,200 planned users were served; the others were still waiting at the end.", sentence, StringComparison.Ordinal);
+        Assert.DoesNotContain("virtual users", sentence, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Users_still_on_their_way_at_the_end_are_not_worth_a_sentence() =>
+        Assert.DoesNotContain(
+            "planned users",
+            ReportSentence.Build(Analysis([W(0, 60, 120, 120), W(1, 60, 120, 120)], Slo) with { Arrivals = new ArrivalStats(1_200, 1_150) }, "Shop", Slo),
+            StringComparison.Ordinal);
 }

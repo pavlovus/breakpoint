@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Breakpoint.Api.IntegrationTests;
 
@@ -59,6 +61,25 @@ public sealed class RunsTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task A_target_verified_by_dns_is_rechecked_by_dns_before_the_run()
+    {
+        var dns = new FakeDns();
+        await using var h = await RunHarness.StartAsync(sql, services: s => s.AddSingleton<IDnsTxtLookup>(dns));
+        var target = await TargetsTests.CreateTargetAsync(h.User, h.ProjectId, $"http://localhost:{h.Site.Port}");
+        dns.Records["_breakpoint-verify.localhost"] = [target.Verification.FileContent];
+        (await h.User.PostAsJsonAsync($"/api/targets/{target.Id}/verify", new { method = "DnsTxt" }, Ct)).EnsureSuccessStatusCode();
+        var scenario = await h.CreateScenarioAsync(targetId: target.Id);
+
+        var allowed = await h.User.PostAsync($"/api/scenarios/{scenario}/runs", null, Ct);
+        dns.Records.Clear();
+        var refused = await h.User.PostAsync($"/api/scenarios/{scenario}/runs", null, Ct);
+
+        Assert.Equal(HttpStatusCode.Created, allowed.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("There is no TXT record", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_expired_verification_refuses_the_run()
     {
         await using var h = await RunHarness.StartAsync(sql);
@@ -69,6 +90,19 @@ public sealed class RunsTests(SqlServerFixture sql)
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("not verified", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Deleting_the_project_does_not_reset_the_daily_quota()
+    {
+        await using var h = await RunHarness.StartAsync(sql, new Dictionary<string, string?> { ["Safety:MaxRunsPerUserPerDay"] = "1" });
+        await h.StartRunAsync();
+        (await h.User.DeleteAsync($"/api/projects/{h.ProjectId}", Ct)).EnsureSuccessStatusCode();
+        await h.SetUpProjectAsync();
+
+        var second = await h.StartRunResponseAsync();
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
     }
 
     [Fact]

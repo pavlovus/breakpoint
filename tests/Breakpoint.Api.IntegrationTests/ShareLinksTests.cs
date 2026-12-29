@@ -115,18 +115,16 @@ public sealed class ShareLinksTests(SqlServerFixture sql)
     }
 
     [Fact]
-    public async Task Only_the_owner_shares_only_ended_runs_and_bad_tokens_all_look_the_same()
+    public async Task Only_the_owner_shares_and_bad_tokens_all_look_the_same()
     {
         await using var h = await RunHarness.StartAsync(sql);
         var agent = await h.RegisterAgentAsync();
         var ended = await EndedRunAsync(h, agent);
-        var active = await h.StartRunAsync();
         var created = await ShareAsync(h, ended);
         var (stranger, _) = await h.Factory.LoginAsNewUserAsync();
         using var _stranger = stranger;
         using var anonymous = h.Factory.CreateBrowserClient();
 
-        var shareActive = await h.User.PostAsync($"/api/runs/{active.Id}/share", null, Ct);
         var strangerCreate = await stranger.PostAsync($"/api/runs/{ended}/share", null, Ct);
         var strangerGet = await stranger.GetAsync($"/api/runs/{ended}/share", Ct);
         var strangerRevoke = await stranger.DeleteAsync($"/api/runs/{ended}/share", Ct);
@@ -135,7 +133,6 @@ public sealed class ShareLinksTests(SqlServerFixture sql)
         var malformed = await anonymous.GetAsync("/api/shared/not-a-token", Ct);
         var stillShared = await anonymous.GetAsync($"/api/shared/{created.Token}", Ct);
 
-        Assert.Equal(HttpStatusCode.Conflict, shareActive.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, strangerCreate.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, strangerGet.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, strangerRevoke.StatusCode);
@@ -143,7 +140,37 @@ public sealed class ShareLinksTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, malformed.StatusCode);
         Assert.Equal(HttpStatusCode.OK, stillShared.StatusCode); // the stranger's revoke touched nothing
-        Assert.False(await h.WithDbAsync(db => db.ShareLinks.IgnoreQueryFilters().AnyAsync(l => l.RunId == active.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task A_link_made_during_the_run_follows_it_to_its_report_and_stops_when_revoked()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var agent = await h.RegisterAgentAsync();
+        using var anonymous = h.Factory.CreateClient();
+        var run = await h.StartRunAsync();
+        var created = await ShareAsync(h, run.Id);
+        async Task<JsonElement> ReadAsync() => await anonymous.GetFromJsonAsync<JsonElement>($"/api/shared/{created.Token}", Ct);
+
+        var queued = await ReadAsync();
+        await agent.NextJobAsync();
+        await agent.StartedAsync(run.Id);
+        (await agent.MetricsAsync(run.Id, 0, RunHarness.Second(0), RunHarness.Second(1))).EnsureSuccessStatusCode();
+        var running = await ReadAsync();
+        var summaryDuringRun = await h.WithDbAsync(db => db.RunSummaries.IgnoreQueryFilters().AnyAsync(s => s.RunId == run.Id, Ct));
+        (await agent.FinishedAsync(run.Id, RunEndReason.Completed)).EnsureSuccessStatusCode();
+        var ended = await ReadAsync();
+        (await h.User.DeleteAsync($"/api/runs/{run.Id}/share", Ct)).EnsureSuccessStatusCode();
+        var revoked = await anonymous.GetAsync($"/api/shared/{created.Token}", Ct);
+
+        Assert.Equal(("Queued", JsonValueKind.Null, 0), Describe(queued));
+        Assert.Equal(("Running", JsonValueKind.Null, 2), Describe(running));
+        Assert.False(summaryDuringRun); // a summary of half a run must not be stored
+        Assert.Equal(("Completed", JsonValueKind.Object, 2), Describe(ended));
+        Assert.Equal(HttpStatusCode.NotFound, revoked.StatusCode);
+
+        static (string?, JsonValueKind, int) Describe(JsonElement shared) =>
+            (shared.GetProperty("status").GetString(), shared.GetProperty("report").ValueKind, shared.GetProperty("series").GetArrayLength());
     }
 
     [Fact]
@@ -153,13 +180,13 @@ public sealed class ShareLinksTests(SqlServerFixture sql)
         using var anonymous = h.Factory.CreateClient();
 
         var statuses = new List<HttpStatusCode>();
-        for (var i = 0; i < 61; i++)
+        for (var i = 0; i < 121; i++)
         {
             statuses.Add((await anonymous.GetAsync("/api/shared/not-a-token", Ct)).StatusCode);
         }
 
-        Assert.All(statuses.Take(60), s => Assert.Equal(HttpStatusCode.NotFound, s));
-        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[60]);
+        Assert.All(statuses.Take(120), s => Assert.Equal(HttpStatusCode.NotFound, s));
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[120]);
     }
 
     private sealed record CreatedDto(string Token, string Url, DateTimeOffset CreatedAt);

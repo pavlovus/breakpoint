@@ -25,9 +25,20 @@ public sealed partial class RunStarter(
     TimeProvider clock,
     ILogger<RunStarter> logger)
 {
+    private const string StartAction = "run.start";
+
     public async Task<RunStartResult> StartAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
+        using var activity = PlatformActivities.Source.StartActivity("run.start");
+        var result = await CheckAndQueueAsync(scenarioId, caller, label, cancellationToken);
+        activity?.SetTag("run.id", result.Run?.Id.ToString());
+        activity?.SetTag("run.start.status", result.StatusCode);
+        return result;
+    }
+
+    private async Task<RunStartResult> CheckAndQueueAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
+    {
         var userId = caller.UserId;
 
         // Through the owner filter: another user's scenario is simply not found. A CI token is narrowed to its
@@ -36,6 +47,12 @@ public sealed partial class RunStarter(
         if (scenario is null || (caller.ProjectId is { } projectId && scenario.ProjectId != projectId))
         {
             return RunStartResult.Problem(StatusCodes.Status404NotFound, "Scenario not found.");
+        }
+
+        // A session outlives the account's end by up to a minute; load must not.
+        if (await db.Users.AnyAsync(u => u.Id == userId && u.LockoutEnd == AppUser.DisabledUntil, cancellationToken))
+        {
+            return RunStartResult.Problem(StatusCodes.Status403Forbidden, "This account was disabled by an administrator.");
         }
 
         if (await killSwitch.IsOnAsync(db, cancellationToken))
@@ -64,8 +81,8 @@ public sealed partial class RunStarter(
         }
 
         var since = now.AddDays(-1);
-        var startedToday = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter])
-            .CountAsync(r => r.StartedByUserId == userId && r.QueuedAt > since, cancellationToken);
+        // From the audit log, not from the runs: those go away with their project, and deleting it would reset the quota.
+        var startedToday = await db.AuditEntries.CountAsync(a => a.UserId == userId && a.Action == StartAction && a.At > since, cancellationToken);
         if (startedToday >= limits.Value.MaxRunsPerUserPerDay)
         {
             return RunStartResult.Problem(
@@ -73,7 +90,7 @@ public sealed partial class RunStarter(
         }
 
         // Ownership can change at any time: fetch the file again right before sending load.
-        var recheck = await verifier.VerifyAsync(target.Origin, target.VerificationToken, cancellationToken);
+        var recheck = await verifier.VerifyAsync(target.Origin, target.VerificationToken, target.VerificationMethod, cancellationToken);
         target.LastVerificationAttemptAt = now;
         target.LastVerificationError = recheck.Error;
         if (!recheck.Success)
@@ -98,13 +115,15 @@ public sealed partial class RunStarter(
             QueuedAt = now,
             PlannedDurationSeconds = definition.TotalDurationSeconds,
             PeakVirtualUsers = definition.PeakVirtualUsers,
+            PeakArrivalsPerSecond = definition.PeakArrivalsPerSecond,
         };
         db.Runs.Add(run);
-        AuditLog.Add(db, now, userId, "run.start", nameof(Run), run.Id, new
+        AuditLog.Add(db, now, userId, StartAction, nameof(Run), run.Id, new
         {
             scenarioId = scenario.Id,
             targetOrigin = target.Origin,
             peakVirtualUsers = run.PeakVirtualUsers,
+            peakArrivalsPerSecond = run.PeakArrivalsPerSecond,
             durationSeconds = run.PlannedDurationSeconds,
             trigger = caller.Trigger,
             run.Label,
@@ -113,12 +132,12 @@ public sealed partial class RunStarter(
         await db.SaveChangesAsync(cancellationToken);
 
         signals.RunQueued();
-        LogRunQueued(run.Id, userId, run.PeakVirtualUsers, run.PlannedDurationSeconds);
+        LogRunQueued(run.Id, userId, run.PeakVirtualUsers, run.PeakArrivalsPerSecond, run.PlannedDurationSeconds);
         return RunStartResult.Started(run);
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} queued by {UserId}: {VirtualUsers} VUs, {DurationSeconds} s")]
-    private partial void LogRunQueued(Guid runId, Guid userId, int virtualUsers, int durationSeconds);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId} queued by {UserId}: {VirtualUsers} VUs, {ArrivalsPerSecond} new users/s, {DurationSeconds} s")]
+    private partial void LogRunQueued(Guid runId, Guid userId, int virtualUsers, int? arrivalsPerSecond, int durationSeconds);
 }
 
 /// <summary>Who starts or cancels a run: a user in the UI, or a CI token acting for the project's owner (ADR-037).</summary>

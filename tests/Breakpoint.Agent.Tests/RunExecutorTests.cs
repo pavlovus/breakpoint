@@ -7,6 +7,7 @@ using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Execution;
 using Breakpoint.Engine.Safety;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Breakpoint.Agent.Tests;
@@ -18,6 +19,7 @@ public sealed class RunExecutorTests : IAsyncLifetime
     private TestTargetServer _target = null!;
     private FakeControlPlane _controlPlane = null!;
     private string _stateFile = null!;
+    private readonly ServiceProvider _meters = new ServiceCollection().AddMetrics().BuildServiceProvider();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,6 +32,7 @@ public sealed class RunExecutorTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        await _meters.DisposeAsync();
         await _controlPlane.DisposeAsync();
         await _target.DisposeAsync();
         File.Delete(_stateFile);
@@ -56,6 +59,7 @@ public sealed class RunExecutorTests : IAsyncLifetime
             client,
             new LoadRunner(AddressGuard.PublicOrLoopback),
             status,
+            new AgentTelemetry(_meters.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>()),
             Microsoft.Extensions.Options.Options.Create(options),
             Microsoft.Extensions.Options.Options.Create(localCaps ?? SafetyLimits.Default),
             TimeProvider.System,

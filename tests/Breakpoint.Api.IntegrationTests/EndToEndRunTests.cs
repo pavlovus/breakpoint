@@ -8,9 +8,11 @@ using Breakpoint.Engine.Execution;
 using Breakpoint.Engine.Safety;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentOptions = agent::Breakpoint.Agent.AgentOptions;
 using AgentStatus = agent::Breakpoint.Agent.AgentStatus;
+using AgentTelemetry = agent::Breakpoint.Agent.AgentTelemetry;
 using ControlPlaneClient = agent::Breakpoint.Agent.ControlPlaneClient;
 using RunExecutor = agent::Breakpoint.Agent.RunExecutor;
 using OptionsFactory = Microsoft.Extensions.Options.Options;
@@ -96,10 +98,43 @@ public sealed class EndToEndRunTests(SqlServerFixture sql)
             client,
             new LoadRunner(AddressGuard.PublicOrLoopback),
             new AgentStatus(options),
+            new AgentTelemetry(h.Factory.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>()),
             OptionsFactory.Create(options),
             OptionsFactory.Create(SafetyLimits.Default),
             TimeProvider.System,
             NullLogger<RunExecutor>.Instance);
         return (executor, client);
+    }
+
+    [Fact]
+    public async Task An_open_model_run_reports_its_load_as_new_users_per_second()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        h.ServeSite(context => context.Response.WriteAsync("ok", Ct));
+        var created = await h.User.PostAsJsonAsync($"/api/projects/{h.ProjectId}/scenarios", new
+        {
+            name = "Open",
+            targetId = h.TargetId,
+            definition = new
+            {
+                loadModel = "Open",
+                steps = new[] { new { name = "List", method = "GET", path = "/api/products" } },
+                stages = new[] { new { durationSeconds = 1, targetArrivalsPerSecond = 20 }, new { durationSeconds = 5, targetArrivalsPerSecond = 20 } },
+            },
+        }, Ct);
+        created.EnsureSuccessStatusCode();
+        var (executor, client) = CreateAgent(h, await h.RegisterAgentAsync());
+        var run = await h.StartRunAsync((await created.Content.ReadFromJsonAsync<RunHarness.IdDto>(Ct))!.Id);
+
+        await executor.ExecuteAsync((await client.NextJobAsync(Ct))!, Ct);
+        using var stored = JsonDocument.Parse(await h.User.GetStringAsync($"/api/runs/{run.Id}", Ct));
+        using var report = JsonDocument.Parse(await h.User.GetStringAsync($"/api/runs/{run.Id}/report", Ct));
+        var summary = report.RootElement.GetProperty("summary");
+
+        Assert.Equal("Completed", stored.RootElement.GetProperty("status").GetString());
+        Assert.Equal((20, 0), (stored.RootElement.GetProperty("peakArrivalsPerSecond").GetInt32(), stored.RootElement.GetProperty("peakVirtualUsers").GetInt32()));
+        Assert.Equal("Open", summary.GetProperty("loadModel").GetString());
+        Assert.InRange(summary.GetProperty("arrivals").GetProperty("served").GetInt64(), 105, 110);
+        Assert.Contains("new users/s", summary.GetProperty("sentence").GetString(), StringComparison.Ordinal);
     }
 }

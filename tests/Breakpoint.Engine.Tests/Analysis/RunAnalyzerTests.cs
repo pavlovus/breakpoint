@@ -144,6 +144,38 @@ public sealed class RunAnalyzerTests
     }
 
     [Fact]
+    public void A_step_limit_is_checked_against_that_step_alone()
+    {
+        // 95 of 100 requests are fast: the run as a whole is within its limit, the slow step is not within its own.
+        var scenario = Scenario(new ScenarioThresholds { P95LatencyMs = 500 });
+        scenario = scenario with
+        {
+            Steps = [scenario.Steps[0] with { Thresholds = new() { P95LatencyMs = 200, MaxErrorRatePercent = 0 } }, scenario.Steps[1] with { Thresholds = new() { P99LatencyMs = 1000 } }],
+        };
+
+        var analysis = RunAnalyzer.Analyze(scenario, [Row(0, 0, 96, latencyMs: 100), Row(0, 1, 4, latencyMs: 3000)], 300);
+
+        Assert.Equal(
+            [(null, ThresholdMetric.P95LatencyMs, true), ("List", ThresholdMetric.P95LatencyMs, true), ("List", ThresholdMetric.ErrorRatePercent, true), ("Order", ThresholdMetric.P99LatencyMs, false)],
+            analysis.Checks.Select(c => (c.StepName, c.Metric, c.Passed)));
+        Assert.Equal(3000, analysis.Checks[3].Measured, tolerance: 30);
+        Assert.Equal(1, analysis.Checks[3].StepIndex);
+        Assert.Equal(RunVerdict.Failed, analysis.VerdictFor(completed: true, agentSaturated: false));
+    }
+
+    [Fact]
+    public void A_step_that_never_ran_does_not_meet_its_limits()
+    {
+        var scenario = Scenario();
+        scenario = scenario with { Steps = [scenario.Steps[0], scenario.Steps[1] with { Thresholds = new() { P95LatencyMs = 500, MaxErrorRatePercent = 1 } }] };
+
+        var checks = RunAnalyzer.Analyze(scenario, [Row(0, 0, 10), Row(0, 1, 0)], 300).Checks;
+
+        Assert.Equal(2, checks.Count);
+        Assert.All(checks, c => Assert.True(c is { NoData: true, Passed: false }));
+    }
+
+    [Fact]
     public void Only_a_completed_run_with_data_on_an_unsaturated_agent_gets_a_pass_or_fail()
     {
         var withData = RunAnalyzer.Analyze(Scenario(new ScenarioThresholds { P95LatencyMs = 500 }), [Row(0, 0, 10), Row(0, 1, 10)], 300);
@@ -215,5 +247,40 @@ public sealed class RunAnalyzerTests
         var overall = RunAnalyzer.Analyze(Scenario(), [Row(0, 0, 10), Row(0, 1, 10), merged], 300).Overall;
 
         Assert.Equal(20, overall.Requests);
+    }
+
+    [Fact]
+    public void Responses_without_an_expected_value_count_as_errors_everywhere()
+    {
+        var rows = Enumerable.Range(0, 20).Select(second =>
+        {
+            var row = Row(second, 0, ok: 10);
+            return second < 10 ? row : row with { Successes = 4, ExtractionErrors = 6 };
+        });
+
+        var analysis = RunAnalyzer.Analyze(Scenario(new ScenarioThresholds { MaxErrorRatePercent = 1 }), rows, 300);
+
+        Assert.Equal((60, 60, 30.0), (analysis.Overall.ExtractionErrors, analysis.Overall.Errors, analysis.Overall.ErrorRatePercent));
+        var error = Assert.Single(analysis.Errors);
+        Assert.Equal((ErrorKind.ExtractionError, 60, 10), (error.Kind, error.Count, error.FirstSecond));
+        Assert.False(analysis.ThresholdsMet);
+        var window = analysis.Capacity.Windows[1];
+        Assert.Equal((60, "responses without an expected value"), (window.Errors, window.TopError));
+    }
+
+    [Fact]
+    public void The_open_model_measures_windows_by_their_planned_arrivals()
+    {
+        var scenario = Scenario(new ScenarioThresholds { P95LatencyMs = 500 }) with
+        {
+            LoadModel = LoadModel.Open,
+            Stages = [new LoadStage(10, 0, 20), new LoadStage(10, 0, 20), new LoadStage(5, 0, 0)],
+        };
+
+        var analysis = RunAnalyzer.Analyze(scenario, Enumerable.Range(0, 26).Select(second => Row(second, 0, ok: 10)), 300);
+
+        Assert.Equal([10, 20, 10], analysis.Capacity.Windows.Select(w => w.ArrivalsPerSecond!.Value)); // the third is 5 s of ramp-down
+        Assert.Equal(new ArrivalStats(350, 260), analysis.Arrivals);
+        Assert.Null(RunAnalyzer.Analyze(Scenario(), [Row(0, 0, ok: 1)], 300).Arrivals);
     }
 }

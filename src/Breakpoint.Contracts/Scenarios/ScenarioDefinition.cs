@@ -11,10 +11,15 @@ public sealed record ScenarioDefinition
     /// <summary>1–10 requests a virtual user sends in order, then starts over.</summary>
     public IReadOnlyList<ScenarioStep> Steps { get; init; } = [];
 
+    public LoadModel LoadModel { get; init; }
+
     /// <summary>1–10 stages; each ramps linearly from the previous level (0 at start) to its target.</summary>
     public IReadOnlyList<LoadStage> Stages { get; init; } = [];
 
     public int RequestTimeoutSeconds { get; init; } = 10;
+
+    /// <summary>Send over HTTP/2; a target that answers over HTTP/1.1 stops the run (ADR-059).</summary>
+    public bool Http2 { get; init; }
 
     public ScenarioThresholds? Thresholds { get; init; }
 
@@ -22,7 +27,11 @@ public sealed record ScenarioDefinition
     public int TotalDurationSeconds => Stages?.Sum(s => s?.DurationSeconds ?? 0) ?? 0;
 
     [JsonIgnore]
-    public int PeakVirtualUsers => Stages is { Count: > 0 } ? Stages.Max(s => s?.TargetVirtualUsers ?? 0) : 0;
+    public int PeakVirtualUsers => LoadModel == LoadModel.Closed && Stages is { Count: > 0 } ? Stages.Max(s => s?.TargetVirtualUsers ?? 0) : 0;
+
+    /// <summary>Null in the closed model, where the plan is a number of virtual users.</summary>
+    [JsonIgnore]
+    public int? PeakArrivalsPerSecond => LoadModel == LoadModel.Open ? Stages?.Max(s => s?.TargetArrivalsPerSecond ?? 0) ?? 0 : null;
 }
 
 public sealed record ScenarioStep
@@ -43,6 +52,26 @@ public sealed record ScenarioStep
     public int? ExpectedStatus { get; init; }
 
     public int ThinkTimeMs { get; init; }
+
+    /// <summary>Values taken from the response, for <c>{{name}}</c> in later steps (F-16, ADR-050).</summary>
+    public IReadOnlyList<StepExtraction> Extract { get; init; } = [];
+
+    /// <summary>Limits for this step alone, checked in addition to those of the whole run.</summary>
+    public ScenarioThresholds? Thresholds { get; init; }
+}
+
+/// <summary>
+/// One value a step takes from its response. <see cref="Expression"/> is a JSON path like <c>data.items[0].id</c>, or
+/// a header name.
+/// </summary>
+public sealed record StepExtraction(string Name, ExtractionSource Source, string Expression);
+
+/// <summary>By name everywhere, also in the stored JSON, whose serializer has no enum converter.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ExtractionSource>))]
+public enum ExtractionSource
+{
+    JsonBody,
+    Header,
 }
 
 /// <summary>
@@ -60,9 +89,21 @@ public sealed record StepHeader(
     public override string ToString() => $"{Name}: {(IsSecret ? "[secret]" : Value)}";
 }
 
-public sealed record LoadStage(int DurationSeconds, int TargetVirtualUsers);
+/// <summary>What a stage's target means (F-19, ADR-051).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<LoadModel>))]
+public enum LoadModel
+{
+    /// <summary>A planned number of virtual users, each waiting for its answer before the next request.</summary>
+    Closed,
 
-/// <summary>Pass/fail criteria of a run (FR-04 AC1). Absent values are not checked.</summary>
+    /// <summary>A planned rate of new users, however slowly the target answers; each runs the steps once.</summary>
+    Open,
+}
+
+/// <summary>The load model decides which target counts; the other one is kept but not used.</summary>
+public sealed record LoadStage(int DurationSeconds, int TargetVirtualUsers, int TargetArrivalsPerSecond = 0);
+
+/// <summary>Pass/fail criteria of a run or of one of its steps (FR-04 AC1). Absent values are not checked.</summary>
 public sealed record ScenarioThresholds
 {
     public double? P95LatencyMs { get; init; }

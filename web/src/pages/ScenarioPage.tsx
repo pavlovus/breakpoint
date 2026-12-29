@@ -3,11 +3,13 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useFieldArray, useForm, useWatch, type Control, type FieldErrors, type Path, type UseFormRegister, type UseFormSetValue } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
+import type { LoadModel } from '../api/types'
 import { useDeleteScenario, useScenario, useStartRun, useTargets, useUpdateScenario } from '../api/hooks'
 import { errorMessage } from '../components/format'
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, PlayIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { Alert, BackLink, Button, Card, Field, FieldMessage, inputClass, pageTitleClass, QueryState, TargetStatusBadge, textLinkClass } from '../components/ui'
-import { METHODS, newHeader, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
+import { METHODS, CAPS, maxArrivalsPerSecond, newExtraction, newHeader, newStage, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
+import { ScenarioTrend } from '../scenarios/ScenarioTrend'
 import { LoadProfileChart } from '../scenarios/LoadProfileChart'
 
 /** /scenarios/:id: steps, load profile with live preview, thresholds, timeout (FR-04 AC4). */
@@ -44,9 +46,12 @@ function ScenarioEditor({ id }: { id: string }) {
   const steps = useFieldArray({ control, name: 'definition.steps' })
   const stages = useFieldArray({ control, name: 'definition.stages' })
   const watchedStages = useWatch({ control, name: 'definition.stages' })
+  const loadModel = useWatch({ control, name: 'definition.loadModel' })
+  const open = loadModel === 'Open'
   const targetId = useWatch({ control, name: 'targetId' })
   const target = targets.data?.find((t) => t.id === targetId)
   const errors = formState.errors
+  const stageTarget = open ? 'targetArrivalsPerSecond' : 'targetVirtualUsers'
 
   const onSubmit = handleSubmit((form) => {
     setConflict(false)
@@ -84,6 +89,8 @@ function ScenarioEditor({ id }: { id: string }) {
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
       <BackLink to={`/projects/${data.projectId}?tab=scenarios`}>Scenarios</BackLink>
+      {/* The title on the screen is an input, which is no heading for a screen reader. */}
+      <h1 className="sr-only">Scenario {data.name}</h1>
       {/* Sticky under the app header: Save and Start stay in reach however long the scenario gets. */}
       <div className="sticky top-14 z-30 -mx-6 flex flex-wrap items-start justify-between gap-4 bg-paper px-6 py-3">
         <div className="min-w-64 flex-1">
@@ -139,7 +146,7 @@ function ScenarioEditor({ id }: { id: string }) {
       <Card className="space-y-3">
         <SectionTitle title="Target" />
         <div className="flex flex-wrap items-center gap-3">
-          <select className={`${inputClass} max-w-md font-mono`} {...register('targetId')}>
+          <select aria-label="Target" className={`${inputClass} max-w-md font-mono`} {...register('targetId')}>
             {targets.data?.map((t) => <option key={t.id} value={t.id}>{t.origin}</option>)}
           </select>
           {target ? <TargetStatusBadge status={target.status} /> : null}
@@ -149,7 +156,7 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <SectionTitle title="Steps" hint="Each virtual user repeats them in order.">
+        <SectionTitle title="Steps" hint={open ? 'Each new user goes through them once, in order.' : 'Each virtual user repeats them in order.'}>
           <Button variant="secondary" disabled={steps.fields.length >= 10} onClick={() => steps.append(newStep())}><PlusIcon />Add step</Button>
         </SectionTitle>
         <ArrayError errors={errors.definition?.steps} />
@@ -171,14 +178,23 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <SectionTitle title="Load profile" hint="Virtual users ramp linearly from one stage's level to the next.">
-          <Button variant="secondary" disabled={stages.fields.length >= 10} onClick={() => stages.append({ durationSeconds: 30, targetVirtualUsers: 10 })}><PlusIcon />Add stage</Button>
+        <SectionTitle title="Load profile" hint="The load ramps linearly from one stage's level to the next.">
+          <Button variant="secondary" disabled={stages.fields.length >= 10} onClick={() => stages.append(newStage(watchedStages?.at(-1)))}><PlusIcon />Add stage</Button>
         </SectionTitle>
-        <LoadProfileChart stages={watchedStages ?? []} />
+        <fieldset className="grid gap-3 md:grid-cols-2">
+          <legend className="sr-only">Load model</legend>
+          <LoadModelOption value="Closed" title="Fixed number of users" register={register}>
+            Every virtual user waits for its answer before the next request, so a slow target gets fewer requests.
+          </LoadModelOption>
+          <LoadModelOption value="Open" title="Fixed arrival rate" register={register}>
+            New users keep arriving, however slow the target is, like real traffic. Waiting counts as latency.
+          </LoadModelOption>
+        </fieldset>
+        <LoadProfileChart stages={watchedStages ?? []} model={loadModel} cap={open ? maxArrivalsPerSecond(steps.fields.length) : CAPS.maxVirtualUsers} />
         <ArrayError errors={errors.definition?.stages} />
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted">
-            <tr><th className="w-14 pb-2 font-medium">Stage</th><th className="pb-2 font-medium">Duration (s)</th><th className="pb-2 pl-3 font-medium">Ramp to virtual users</th><th /></tr>
+            <tr><th className="w-14 pb-2 font-medium">Stage</th><th className="pb-2 font-medium">Duration (s)</th><th className="pb-2 pl-3 font-medium">{open ? 'Ramp to new users per second' : 'Ramp to virtual users'}</th><th><span className="sr-only">Actions</span></th></tr>
           </thead>
           <tbody>
             {stages.fields.map((field, index) => (
@@ -189,8 +205,16 @@ function ScenarioEditor({ id }: { id: string }) {
                   <FieldError message={errors.definition?.stages?.[index]?.durationSeconds?.message} />
                 </td>
                 <td className="py-1.5 pl-3">
-                  <input type="number" aria-label={`Stage ${index + 1} virtual users`} className={`${inputClass} tabular-nums`} aria-invalid={!!errors.definition?.stages?.[index]?.targetVirtualUsers} {...register(`definition.stages.${index}.targetVirtualUsers`, { valueAsNumber: true })} />
-                  <FieldError message={errors.definition?.stages?.[index]?.targetVirtualUsers?.message} />
+                  {/* Keyed: these are two different fields, not one input that changes its name. */}
+                  <input
+                    key={loadModel}
+                    type="number"
+                    aria-label={`Stage ${index + 1} ${open ? 'new users per second' : 'virtual users'}`}
+                    className={`${inputClass} tabular-nums`}
+                    aria-invalid={!!errors.definition?.stages?.[index]?.[stageTarget]}
+                    {...register(`definition.stages.${index}.${stageTarget}`, { valueAsNumber: true })}
+                  />
+                  <FieldError message={errors.definition?.stages?.[index]?.[stageTarget]?.message} />
                 </td>
                 <td className="py-1.5 pl-2 text-right">
                   <Button variant="ghost" disabled={stages.fields.length <= 1} onClick={() => stages.remove(index)} aria-label={`Remove stage ${index + 1}`}><TrashIcon /><span className="max-sm:sr-only">Remove</span></Button>
@@ -202,7 +226,7 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <SectionTitle title="Pass/fail thresholds and timeout" hint="Leave a threshold empty to not check it." />
+        <SectionTitle title="Pass/fail thresholds and requests" hint="For the whole run; a step can have its own limits above. Leave a threshold empty to not check it." />
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="p95 latency (ms)" error={errors.definition?.thresholds?.p95LatencyMs?.message}>
             <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.p95LatencyMs')} />
@@ -217,7 +241,16 @@ function ScenarioEditor({ id }: { id: string }) {
             <input type="number" className={`${inputClass} tabular-nums`} {...register('definition.requestTimeoutSeconds', { valueAsNumber: true })} />
           </Field>
         </div>
+        <label className="flex cursor-pointer items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 accent-ink" {...register('definition.http2')} />
+          <span>
+            <span className="block font-medium text-ink">Send over HTTP/2</span>
+            <span className="mt-0.5 block text-xs text-muted">Virtual users share connections. The run stops if the target only speaks HTTP/1.1.</span>
+          </span>
+        </label>
       </Card>
+
+      <ScenarioTrend scenarioId={id} p95LimitMs={data.definition.thresholds?.p95LatencyMs ?? null} />
 
       <details className="group rounded-xl border border-rule bg-surface text-sm">
         <summary className="flex cursor-pointer items-center gap-2 rounded-xl px-4 py-3 font-medium text-ink-soft transition-colors select-none hover:text-ink">
@@ -260,6 +293,18 @@ function SectionTitle({ title, hint, children }: { title: string; hint?: string;
   )
 }
 
+function LoadModelOption({ value, title, register, children }: { value: LoadModel; title: string; register: UseFormRegister<ScenarioForm>; children: ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-rule p-4 transition-colors has-checked:border-ink has-checked:bg-paper/60">
+      <input type="radio" value={value} className="mt-0.5 accent-ink" {...register('definition.loadModel')} />
+      <span>
+        <span className="block text-sm font-medium text-ink">{title}</span>
+        <span className="mt-0.5 block text-xs text-muted">{children}</span>
+      </span>
+    </label>
+  )
+}
+
 /** Steps and stages are sequences, so they carry their position. */
 function StepNumber({ n }: { n: number }) {
   return <span className="grid h-7 w-7 place-items-center rounded-full bg-ink/[0.07] text-xs font-semibold text-ink-soft tabular-nums">{n}</span>
@@ -288,6 +333,7 @@ interface StepEditorProps {
 
 function StepEditor({ index, count, control, register, setValue, errors, onMove, onRemove }: StepEditorProps) {
   const headers = useFieldArray({ control, name: `definition.steps.${index}.headers` })
+  const extract = useFieldArray({ control, name: `definition.steps.${index}.extract` })
   const method = useWatch({ control, name: `definition.steps.${index}.method` })
   const e = errors.definition?.steps?.[index]
 
@@ -324,6 +370,15 @@ function StepEditor({ index, count, control, register, setValue, errors, onMove,
           <Field label="Think time (ms)" error={e?.thinkTimeMs?.message} hint="Pause after this step" className="col-span-6 md:col-span-3">
             <input type="number" className={`${inputClass} tabular-nums`} {...register(`definition.steps.${index}.thinkTimeMs`, { valueAsNumber: true })} />
           </Field>
+          <Field label="Max p95 (ms)" error={e?.thresholds?.p95LatencyMs?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.p95LatencyMs} {...register(`definition.steps.${index}.thresholds.p95LatencyMs`)} />
+          </Field>
+          <Field label="Max p99 (ms)" error={e?.thresholds?.p99LatencyMs?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.p99LatencyMs} {...register(`definition.steps.${index}.thresholds.p99LatencyMs`)} />
+          </Field>
+          <Field label="Max errors (%)" error={e?.thresholds?.maxErrorRatePercent?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.maxErrorRatePercent} {...register(`definition.steps.${index}.thresholds.maxErrorRatePercent`)} />
+          </Field>
         </div>
 
         <div className="mt-4 space-y-2">
@@ -343,13 +398,68 @@ function StepEditor({ index, count, control, register, setValue, errors, onMove,
           <Button variant="ghost" className="-ml-2" disabled={headers.fields.length >= 10} onClick={() => headers.append(newHeader())}><PlusIcon />Header</Button>
         </div>
 
-        {method !== 'GET' && method !== 'DELETE' ? (
+        {(method !== 'GET' && method !== 'DELETE') || e?.body ? (
           <Field label="Body" error={e?.body?.message} hint="JSON or text, max 16 KB. Set Content-Type in the headers." className="mt-3 animate-rise">
             <textarea rows={4} className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.body`)} />
           </Field>
         ) : null}
+
+        <div className="mt-3 space-y-2">
+          {extract.fields.length > 0 ? (
+            <p className="text-xs text-muted">
+              Taken from this step's response. Later steps use a value as <code className="font-mono">{'{{name}}'}</code> in their path, headers or body.
+            </p>
+          ) : null}
+          {extract.fields.map((field, x) => (
+            <ExtractionRow key={field.id} step={index} index={x} control={control} register={register} errors={e?.extract?.[x]} onRemove={() => extract.remove(x)} />
+          ))}
+          <FieldError message={e?.extract?.root?.message ?? e?.extract?.message} />
+          <Button variant="ghost" className="-ml-2" disabled={extract.fields.length >= 5} onClick={() => extract.append(newExtraction())}><PlusIcon />Extract a value</Button>
+        </div>
       </fieldset>
     </li>
+  )
+}
+
+interface ExtractionRowProps {
+  step: number
+  index: number
+  control: Control<ScenarioForm>
+  register: UseFormRegister<ScenarioForm>
+  errors?: { name?: { message?: string }; expression?: { message?: string } }
+  onRemove: () => void
+}
+
+/** A value for later steps (F-16): its name, and where in the response it is. */
+function ExtractionRow({ step, index, control, register, errors, onRemove }: ExtractionRowProps) {
+  const path = `definition.steps.${step}.extract.${index}` as const
+  const source = useWatch({ control, name: `${path}.source` })
+  const label = `Step ${step + 1} value ${index + 1}`
+
+  return (
+    <div className="flex animate-rise flex-wrap items-start gap-2">
+      <div className="w-1/4 min-w-28">
+        <input aria-label={`${label} name`} placeholder="token" className={`${inputClass} font-mono`} aria-invalid={!!errors?.name} {...register(`${path}.name`)} />
+        <FieldError message={errors?.name?.message} />
+      </div>
+      <div className="w-32 shrink-0">
+        <select aria-label={`${label} source`} className={inputClass} {...register(`${path}.source`)}>
+          <option value="JsonBody">JSON body</option>
+          <option value="Header">Header</option>
+        </select>
+      </div>
+      <div className="min-w-40 flex-1">
+        <input
+          aria-label={`${label} expression`}
+          placeholder={source === 'Header' ? 'X-Request-Id' : 'data.items[0].id'}
+          className={`${inputClass} font-mono`}
+          aria-invalid={!!errors?.expression}
+          {...register(`${path}.expression`)}
+        />
+        <FieldError message={errors?.expression?.message} />
+      </div>
+      <Button variant="ghost" onClick={onRemove} aria-label={`Remove value ${index + 1}`}>Remove</Button>
+    </div>
   )
 }
 

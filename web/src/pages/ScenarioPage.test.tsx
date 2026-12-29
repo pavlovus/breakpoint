@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Scenario } from '../api/types'
@@ -16,14 +16,14 @@ const scenario: Scenario = {
   createdAt: '2026-12-11T10:00:00Z',
   updatedAt: '2026-12-11T10:00:00Z',
   totalDurationSeconds: 90,
-  peakVirtualUsers: 10,
+  peakVirtualUsers: 10, peakArrivalsPerSecond: null,
   definition: defaultDefinition(),
 }
 
 const target = {
   id: 't1', projectId: 'p1', origin: 'https://shop.example.com', status: 'Verified', verifiedAt: null,
   verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null,
-  verification: { fileUrl: '', fileContent: '' },
+  verification: { method: 'HttpFile', fileUrl: '', fileContent: '', dnsName: null },
 }
 
 function renderEditor() {
@@ -48,11 +48,12 @@ describe('ScenarioPage', () => {
     vi.unstubAllGlobals()
   })
 
-  function stubApi(onPut?: (body: unknown) => void) {
+  function stubApi(onPut?: (body: unknown) => void, trend: unknown[] = []) {
     return stubFetch({
       '/api/auth/me': { status: 200, body: { id: 'u', email: 'u@x.y', displayName: 'U', roles: ['User'] } },
       'GET /api/scenarios/s1': { status: 200, body: scenario },
       '/api/projects/p1/targets': { status: 200, body: [target] },
+      '/api/scenarios/s1/trend': { status: 200, body: trend },
       'PUT /api/scenarios/s1': (init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>
         onPut?.(body)
@@ -60,6 +61,23 @@ describe('ScenarioPage', () => {
       },
     })
   }
+
+  it('lists the completed runs, newest first, and links to them', async () => {
+    const point = {
+      runId: 'r1', label: 'build 7', queuedAt: '2026-12-13T10:00:00Z', verdict: 'Passed', isBaseline: true, agentSaturated: false,
+      peakVirtualUsers: 60, peakArrivalsPerSecond: null, p95Ms: 212, requestsPerSecond: 80.5, errorRatePercent: 0,
+    }
+    stubApi(undefined, [point, { ...point, runId: 'r2', label: null, isBaseline: false, verdict: 'Failed', peakVirtualUsers: 0, peakArrivalsPerSecond: 25, p95Ms: 640 }])
+    renderEditor()
+
+    const rows = within(await screen.findByRole('table', { name: 'Completed runs' })).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.textContent).toContain('25 new users/s')
+    expect(within(rows[0]!).getByRole('link').getAttribute('href')).toBe('/runs/r2')
+    expect(rows[1]!.textContent).toContain('build 7')
+    expect(rows[1]!.textContent).toContain('baseline')
+    expect(rows[1]!.textContent).toContain('212 ms')
+  })
 
   it('previews the load profile and updates it while typing', async () => {
     stubApi()
@@ -93,6 +111,39 @@ describe('ScenarioPage', () => {
 
     await waitFor(() => expect(sent).toBeDefined())
     expect(sent).toMatchObject({ name: 'Browse v2', targetId: 't1', version: 3 })
+  })
+
+  it('switches to a fixed arrival rate and saves it', async () => {
+    let sent: Scenario | undefined
+    stubApi((body) => (sent = body as Scenario))
+    renderEditor()
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Fixed arrival rate/ }))
+    fireEvent.input(await screen.findByLabelText('Stage 2 new users per second'), { target: { value: '25' } })
+    await waitFor(() => expect(screen.getByText(/Ramps to/).textContent).toContain('25 new users per second'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toBeDefined())
+    expect(sent!.definition.loadModel).toBe('Open')
+    expect(sent!.definition.stages[1]).toEqual({ durationSeconds: 60, targetVirtualUsers: 10, targetArrivalsPerSecond: 25 })
+  })
+
+  it('adds a value to extract and sends it', async () => {
+    let sent: Scenario | undefined
+    stubApi((body) => (sent = body as Scenario))
+    renderEditor()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract a value' }))
+    fireEvent.input(screen.getByLabelText('Step 1 value 1 name'), { target: { value: 'etag' } })
+    fireEvent.change(screen.getByLabelText('Step 1 value 1 source'), { target: { value: 'Header' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Enter the name of a response header.')).toBeDefined()
+
+    fireEvent.input(screen.getByLabelText('Step 1 value 1 expression'), { target: { value: 'ETag' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toBeDefined())
+    expect(sent!.definition.steps[0]!.extract).toEqual([{ name: 'etag', source: 'Header', expression: 'ETag' }])
   })
 
   describe('secret headers', () => {

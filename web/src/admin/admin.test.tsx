@@ -118,6 +118,30 @@ describe('administration', () => {
     await waitFor(() => expect(posts(fetch).map(([url]) => url)).toEqual(['/api/admin/agents/a1/rotate', '/api/admin/agents/a1/disable', '/api/admin/agents/a2/enable']))
   })
 
+  it('disables another account after a question, never the own one', async () => {
+    const eve = { id: 'u9', email: 'eve@example.com', displayName: 'Eve', roles: ['User'], isDisabled: false }
+    const gone = { ...eve, id: 'u8', email: 'gone@example.com', isDisabled: true }
+    const fetch = stub({
+      'GET /api/admin/users': { status: 200, body: [pavlo, eve, gone] },
+      'POST /api/admin/users/u9/disable': { status: 204 },
+      'POST /api/admin/users/u8/enable': { status: 204 },
+    })
+    vi.stubGlobal('confirm', confirm)
+    renderAt('/admin/users')
+
+    const disable = await screen.findByRole('button', { name: 'Disable eve@example.com' })
+    expect(within(rowOf('admin@example.com')).queryByRole('button')).toBeNull()
+    expect(rowOf('gone@example.com').textContent).toContain('Disabled')
+    confirm.mockReturnValueOnce(false)
+    fireEvent.click(disable)
+    expect(posts(fetch)).toHaveLength(0)
+    fireEvent.click(disable)
+    await waitFor(() => expect(posts(fetch).map(([url]) => url)).toEqual(['/api/admin/users/u9/disable']))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Enable gone@example.com' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Enable gone@example.com' }))
+    await waitFor(() => expect(posts(fetch).map(([url]) => url)).toContain('/api/admin/users/u8/enable'))
+  })
+
   it('creates a user, then empties the form', async () => {
     const fetch = stub({ 'POST /api/admin/users': { status: 201, body: { id: 'u2', email: 'new@example.com', displayName: 'New', roles: ['User'] } } })
     renderAt('/admin/users')

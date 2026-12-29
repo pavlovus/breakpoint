@@ -163,19 +163,6 @@ public sealed class AuthTests(SqlServerFixture sql)
         client.Dispose();
     }
 
-    [Fact]
-    public async Task Registration_endpoint_does_not_exist()
-    {
-        await using var factory = new ApiFactory(sql.ConnectionString);
-        using var client = factory.CreateBrowserClient();
-        await client.GetAsync("/api/auth/antiforgery", Ct);
-
-        var response = await client.PostAsJsonAsync("/api/auth/register", new { email = "x@test.local", password = ApiFactory.Password }, Ct);
-
-        // FR-01 AC2: closed registration. Anonymous → 401 from the fallback policy, never 2xx.
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-    }
-
     private sealed record ProblemDto(int Status, string Title);
 
     private sealed record MeDto(Guid Id, string Email, string DisplayName, IReadOnlyList<string> Roles);

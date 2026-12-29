@@ -77,7 +77,10 @@ sudoedit /etc/breakpoint-agent/agent.env
 #  Agent__ControlPlaneUrl=https://app-breakpoint-pv7002.azurewebsites.net/
 #  Agent__Id=…
 #  Agent__Secret=bpa_…
+#  APPLICATIONINSIGHTS_CONNECTION_STRING="InstrumentationKey=…;IngestionEndpoint=…"   (optional; quotes: it contains ;)
 ```
+
+With the connection string of `appi-coursesmith-prod` the agent also reports its health, logs and one span per run there (role `breakpoint-agent`, FULL_CONTEXT §16.1). A VM set up before 2026-12-29 needs `bootstrap.sh` once more for the updated service unit, which stops the exporter from calling the blocked metadata service.
 
 If the secret leaks: rotate it (`POST /api/admin/agents/{id}/rotate`, same headers), paste the new snippet, then run `sudo systemctl restart breakpoint-agent`. The old secret stops working at once.
 

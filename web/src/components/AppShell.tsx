@@ -21,7 +21,7 @@ export function AppShell() {
         Skip to content
       </a>
       {/* Sticky and translucent: the page scrolls under it, so where you are stays one glance away. */}
-      <header className="sticky top-0 z-40 border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
+      <header className="sticky top-0 z-40 print:hidden border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
         <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-4 px-6 py-2">
           <Link to="/" viewTransition className="group flex items-center gap-2 rounded-md text-[15px] font-semibold tracking-tight font-stretch-semi-expanded">
             <BrandMark className="h-6 w-6 text-ink transition-transform duration-300 ease-out group-hover:-rotate-6 group-hover:scale-110" />

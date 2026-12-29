@@ -110,8 +110,8 @@ public sealed class CapacityAnalyzerTests
 
         var hint = result.Saturation!;
         Assert.Equal(20, hint.FromSecond);
-        Assert.Equal(60, hint.FromVirtualUsers);
-        Assert.Equal(100, hint.ToVirtualUsers);
+        Assert.Equal(60, hint.FromLoad);
+        Assert.Equal(100, hint.ToLoad);
         Assert.Equal(255, hint.PlateauRequestsPerSecond);
         Assert.False(hint.AtRateCap);
     }
@@ -148,5 +148,21 @@ public sealed class CapacityAnalyzerTests
 
         Assert.True(result.Saturation!.AtRateCap);
         Assert.Equal(300, result.Saturation.RateCap);
+    }
+
+    [Fact]
+    public void In_the_open_model_load_is_the_arrival_rate_not_the_users_in_progress()
+    {
+        // The users pile up exactly when the target gets slow, so they must not count as "more load handled".
+        AnalysisWindow Open(int index, double arrivals, double vus, int rps, long p95Ms) => W(index, vus, rps, p95Ms) with { ArrivalsPerSecond = arrivals };
+
+        var result = CapacityAnalyzer.Analyze(
+            [Open(0, 20, 4, 20, 200), Open(1, 40, 8, 40, 210), Open(2, 40, 30, 40, 450), Open(3, 60, 200, 41, 4000), Open(4, 60, 200, 41, 9000)],
+            P95Under500,
+            300);
+
+        Assert.Equal(20, result.CapacityPoint!.StartSecond);
+        Assert.Equal(30, result.FirstBreach!.StartSecond);
+        Assert.Equal((40, 60, 41), (result.Saturation!.FromLoad, result.Saturation.ToLoad, result.Saturation.PlateauRequestsPerSecond));
     }
 }

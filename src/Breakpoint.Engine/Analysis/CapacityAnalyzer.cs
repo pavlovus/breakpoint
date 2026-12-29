@@ -11,6 +11,12 @@ public sealed record AnalysisWindow(int StartSecond, int Seconds, double Average
     /// <summary>The most frequent error in the window ("HTTP 503", "timeouts", ...), for the report sentence.</summary>
     public string? TopError { get; init; }
 
+    /// <summary>Open model only: the planned new users per second, averaged over the window (ADR-051).</summary>
+    public double? ArrivalsPerSecond { get; init; }
+
+    /// <summary>What the scenario varies, and so what capacity is measured in: new users/s, or virtual users.</summary>
+    public double Load => ArrivalsPerSecond ?? AverageVirtualUsers;
+
     /// <summary>Null when the scenario has no thresholds: there is nothing to meet.</summary>
     public bool? MeetsThresholds { get; init; }
 
@@ -20,12 +26,12 @@ public sealed record AnalysisWindow(int StartSecond, int Seconds, double Average
 }
 
 /// <summary>
-/// Throughput stopped growing while virtual users kept growing (§11): from <c>FromVirtualUsers</c> to
-/// <c>ToVirtualUsers</c> it stayed at about <c>PlateauRequestsPerSecond</c>. <c>AtRateCap</c>: the plateau is the
+/// Throughput stopped growing while the load (<see cref="AnalysisWindow.Load"/>) kept growing (§11): from
+/// <c>FromLoad</c> to <c>ToLoad</c> it stayed at about <c>PlateauRequestsPerSecond</c>. <c>AtRateCap</c>: the plateau is the
 /// platform's own request-rate cap (<c>RateCap</c>), not the target's limit.
 /// </summary>
 public sealed record SaturationHint(
-    double PlateauRequestsPerSecond, double FromVirtualUsers, double ToVirtualUsers, int FromSecond, bool AtRateCap, int RateCap);
+    double PlateauRequestsPerSecond, double FromLoad, double ToLoad, int FromSecond, bool AtRateCap, int RateCap);
 
 /// <summary>
 /// <c>Windows</c>: the input, judged against the thresholds. <c>CapacityPoint</c>: the highest-load window that met
@@ -49,8 +55,8 @@ public static class CapacityAnalyzer
     /// <summary>One bad window is a spike; this many in a row is a breach.</summary>
     public const int ConsecutiveWindowsForBreach = 2;
 
-    /// <summary>Virtual users must grow by at least this factor across the plateau ...</summary>
-    public const double PlateauVirtualUserGrowth = 1.3;
+    /// <summary>The load must grow by at least this factor across the plateau ...</summary>
+    public const double PlateauLoadGrowth = 1.3;
 
     /// <summary>... while requests/s stay below this factor of the plateau's start.</summary>
     public const double PlateauThroughputGrowth = 1.05;
@@ -79,7 +85,7 @@ public static class CapacityAnalyzer
             // On equal load the later window wins: it held that load for longer.
             capacity = judged.Take(breachIndex ?? judged.Count)
                 .Where(w => w.MeetsThresholds == true)
-                .MaxBy(w => (w.AverageVirtualUsers, w.RequestsPerSecond, w.StartSecond));
+                .MaxBy(w => (w.Load, w.RequestsPerSecond, w.StartSecond));
             breach = breachIndex is { } b ? judged[b] : null;
         }
 
@@ -109,42 +115,43 @@ public static class CapacityAnalyzer
     }
 
     /// <summary>
-    /// The earliest window <c>i</c> for which a later window has ≥ 1.3 × its virtual users while every window in
-    /// between (and that one) has at least its virtual users and &lt; 1.05 × its requests/s. In a closed model
-    /// throughput grows with users until something saturates (Little's law), so this is the bend.
+    /// The earliest window <c>i</c> for which a later window has ≥ 1.3 × its load while every window in
+    /// between (and that one) has at least its load and &lt; 1.05 × its requests/s. In a closed model
+    /// throughput grows with users until something saturates (Little's law), and in an open model it follows the arrivals,
+    /// so this is the bend.
     /// </summary>
     private static SaturationHint? FindPlateau(List<AnalysisWindow> windows, int maxRequestsPerSecond)
     {
         for (var i = 0; i < windows.Count; i++)
         {
             var start = windows[i];
-            if (start.AverageVirtualUsers <= 0 || start.RequestsPerSecond <= 0)
+            if (start.Load <= 0 || start.RequestsPerSecond <= 0)
             {
                 continue;
             }
 
             // Follow the plateau as far as it goes, so the hint names its whole range.
             var plateau = start.RequestsPerSecond;
-            var toVirtualUsers = start.AverageVirtualUsers;
+            var toLoad = start.Load;
             var grew = false;
             for (var j = i + 1; j < windows.Count; j++)
             {
                 var next = windows[j];
-                if (next.AverageVirtualUsers < start.AverageVirtualUsers
+                if (next.Load < start.Load
                     || next.RequestsPerSecond >= start.RequestsPerSecond * PlateauThroughputGrowth)
                 {
                     break;
                 }
 
                 plateau = Math.Max(plateau, next.RequestsPerSecond);
-                toVirtualUsers = Math.Max(toVirtualUsers, next.AverageVirtualUsers);
-                grew |= next.AverageVirtualUsers >= start.AverageVirtualUsers * PlateauVirtualUserGrowth;
+                toLoad = Math.Max(toLoad, next.Load);
+                grew |= next.Load >= start.Load * PlateauLoadGrowth;
             }
 
             if (grew)
             {
                 return new SaturationHint(
-                    plateau, start.AverageVirtualUsers, toVirtualUsers, start.StartSecond, plateau >= maxRequestsPerSecond * RateCapShare, maxRequestsPerSecond);
+                    plateau, start.Load, toLoad, start.StartSecond, plateau >= maxRequestsPerSecond * RateCapShare, maxRequestsPerSecond);
             }
         }
 

@@ -73,6 +73,8 @@ public sealed class AgentPresence
         return persist;
     }
 
+    public IEnumerable<KeyValuePair<Guid, AgentHeartbeat>> All => _heartbeats;
+
     public AgentHeartbeat? Get(Guid agentId) => _heartbeats.TryGetValue(agentId, out var heartbeat) ? heartbeat : null;
 }
 

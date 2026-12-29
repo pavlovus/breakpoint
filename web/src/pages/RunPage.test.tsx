@@ -34,16 +34,17 @@ vi.mock('@microsoft/signalr', () => ({
 const baseRun: Run = {
   id: 'r1', projectId: 'p1', scenarioId: 's1', scenarioName: 'Slowshop smoke', targetOrigin: 'https://shop.example.com',
   status: 'Running', cancelRequested: false, trigger: 'Manual', label: 'abc123', queuedAt: '2026-12-13T10:00:00Z',
-  startedAt: '2026-12-13T10:00:01Z', endedAt: null, plannedDurationSeconds: 120, peakVirtualUsers: 60,
+  startedAt: '2026-12-13T10:00:01Z', endedAt: null, plannedDurationSeconds: 120, peakVirtualUsers: 60, peakArrivalsPerSecond: null,
   failureReason: null, error: null, agentSaturated: false, verdict: null, isBaseline: false,
 }
 
 const scenario: ScenarioDefinition = {
   steps: [
-    { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0 },
-    { name: 'Search', method: 'GET', path: '/api/products/search?q=a', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0 },
+    { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
+    { name: 'Search', method: 'GET', path: '/api/products/search?q=a', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
   ],
-  stages: [{ durationSeconds: 120, targetVirtualUsers: 60 }],
+  loadModel: 'Closed',
+    stages: [{ durationSeconds: 120, targetVirtualUsers: 60, targetArrivalsPerSecond: 0 }],
   requestTimeoutSeconds: 10,
   thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },
 }
@@ -53,7 +54,7 @@ const point = (second: number): RunPoint => ({
 })
 
 const stats = (p95Ms: number) => ({
-  requests: 1000, successes: 990, httpErrors: 10, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, errors: 10, errorRatePercent: 1,
+  requests: 1000, successes: 990, httpErrors: 10, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, extractionErrors: 0, errors: 10, errorRatePercent: 1,
   seconds: 120, averageRequestsPerSecond: 8.3, maxRequestsPerSecond: 20, peakVirtualUsers: 60,
   p50Ms: 90, p90Ms: 300, p95Ms, p99Ms: 900, maxMs: 1200, statusCodes: { '200': 990, '503': 10 },
 })
@@ -72,11 +73,12 @@ const report: RunReport = {
     checks: [
       { metric: 'P95LatencyMs', limit: 500, measured: 640, passed: false },
       { metric: 'ErrorRatePercent', limit: 1, measured: 1, passed: true },
+      { metric: 'P95LatencyMs', limit: 1000, measured: 1900, passed: false, stepIndex: 1, stepName: 'Search' },
     ],
     windows: [],
     capacityPoint: null,
     firstBreach: null,
-    saturation: null,
+    saturation: null, loadModel: 'Closed', arrivals: null,
   },
 }
 
@@ -121,6 +123,9 @@ describe('RunPage', () => {
     expect(screen.getByText(report.summary.sentence)).toBeTruthy()
     const thresholds = screen.getByRole('list', { name: 'Thresholds' })
     expect(within(thresholds).getByText('640 ms')).toBeTruthy()
+    expect(within(thresholds).queryByText('Search')).toBeNull()
+    const stepLimit = within(screen.getByRole('list', { name: 'Limits of single steps' })).getByRole('listitem')
+    expect(stepLimit.textContent).toBe('Search p95 latency1.90 s over 1.00 s')
     const steps = screen.getByRole('table', { name: 'Steps, slowest first' })
     const rows = within(steps).getAllByRole('row').slice(1)
     expect(rows[0]?.textContent).toContain('Search')
@@ -272,6 +277,27 @@ describe('RunPage', () => {
     expect(fetch.mock.calls.some(([u, init]) => u === '/api/runs/r1/share' && init?.method === 'DELETE')).toBe(true)
   })
 
+  it('keeps a link made during the run on the screen when the run ends', async () => {
+    const url = 'https://breakpoint.example/r/bps_' + 'x'.repeat(43)
+    stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: baseRun },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: report },
+      'GET /api/runs/r1/share': { status: 404 },
+      'POST /api/runs/r1/share': { status: 201, body: { token: 'bps_x', url, createdAt: '2026-12-13T10:01:00Z' } },
+    })
+
+    renderAt('/runs/r1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create share link' }))
+    await screen.findByText(url)
+    act(() => hub.push('RunStatusChanged', { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Failed' }))
+
+    expect(await screen.findByText(report.summary.sentence)).toBeTruthy()
+    expect(screen.getByText(url)).toBeTruthy()
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,
@@ -293,13 +319,13 @@ describe('RunPage', () => {
   it('starts a run from the scenario editor and opens it', async () => {
     const target = {
       id: 't1', projectId: 'p1', origin: 'https://shop.example.com', status: 'Verified', verifiedAt: null,
-      verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null, verification: { fileUrl: '', fileContent: '' },
+      verificationExpiresAt: null, lastVerificationAttemptAt: null, lastVerificationError: null, verification: { method: 'HttpFile', fileUrl: '', fileContent: '', dnsName: null },
     }
     stubFetch({
       '/api/auth/me': me,
       'GET /api/scenarios/s1': {
         status: 200,
-        body: { id: 's1', projectId: 'p1', targetId: 't1', name: 'Slowshop smoke', version: 1, createdAt: '', updatedAt: '', totalDurationSeconds: 120, peakVirtualUsers: 60, definition: scenario },
+        body: { id: 's1', projectId: 'p1', targetId: 't1', name: 'Slowshop smoke', version: 1, createdAt: '', updatedAt: '', totalDurationSeconds: 120, peakVirtualUsers: 60, peakArrivalsPerSecond: null, definition: scenario },
       },
       '/api/projects/p1/targets': { status: 200, body: [target] },
       'POST /api/scenarios/s1/runs': { status: 201, body: { ...baseRun, status: 'Queued', startedAt: null } },

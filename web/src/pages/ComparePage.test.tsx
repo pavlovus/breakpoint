@@ -8,7 +8,7 @@ import { stubFetch } from '../test/fetchStub'
 
 const run = (id: string, label: string): ComparedRun => ({
   id, scenarioName: 'Slowshop smoke', label, queuedAt: '2026-12-13T10:00:00Z', status: 'Completed', verdict: 'Passed',
-  isBaseline: id === 'b0', peakVirtualUsers: 60, requests: 12000, sentence: `Sentence of ${label}.`,
+  isBaseline: id === 'b0', peakVirtualUsers: 60, peakArrivalsPerSecond: null, requests: 12000, sentence: `Sentence of ${label}.`,
 })
 
 const same = (metric: MetricChange['metric'], value: number): MetricChange => ({

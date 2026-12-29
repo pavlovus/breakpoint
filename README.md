@@ -10,10 +10,10 @@ Built with .NET 10, React and Azure. **Test only systems you own or are authoriz
 
 ## What it does
 
-- **Proves you own the target, then loads it safely.** A target is tested only after you publish a random token at `/.well-known/breakpoint-verification.txt`, and every run stays inside hard caps.
+- **Proves you own the target, then loads it safely.** A target is tested only after you publish a random token on the site or in its DNS, and every run stays inside hard caps.
 - **Runs a scenario and shows it live.** Steps (method, path, headers, body, expected status), stages (ramp virtual users up and down), thresholds (p95, p99, error rate). Charts update every second over SignalR.
 - **Writes a report a manager can read.** A verdict and one sentence come first, for example *"Slowshop handled up to ~40 virtual users (~160 req/s) with p95 under 500 ms; above that p95 rose to 1.9 s"*. The capacity point, saturation hint, per-step and error tables and charts follow.
-- **Guards releases in CI.** An Azure DevOps stage runs a scenario against the freshly deployed app and fails the pipeline when a threshold is breached. Each run can be compared with its scenario's baseline (per step, regressions > 10 % flagged), shared as a read-only link, and opened in the target's own App Insights for the same minutes.
+- **Guards releases in CI.** An Azure DevOps stage runs a scenario against the freshly deployed app and fails the pipeline when a threshold is breached. Each run can be compared with its scenario's baseline (per step, regressions > 10 % flagged; the stage can fail on a p95 regression too), shared as a read-only link (also while it still runs), and opened in the target's own App Insights for the same minutes.
 
 ## Architecture
 
@@ -61,7 +61,7 @@ flowchart LR
 
 A load tester is a traffic cannon. These rules decide where it may point:
 
-- **Ownership verification.** A target can be tested only after the owner publishes a 256-bit random token at `/.well-known/breakpoint-verification.txt`. The file is re-checked right before every run, and a verification expires after 30 days.
+- **Ownership verification.** A target can be tested only after the owner publishes a 256-bit random token at `/.well-known/breakpoint-verification.txt`, or in a DNS TXT record `_breakpoint-verify.<host>`. A record alone would let anyone point their own domain at a stranger's server, so with DNS the site must also answer with a valid certificate for the host. The token is re-checked right before every run, and a verification expires after 30 days.
 - **SSRF guard at connect time.** Every connection, from both the agent and the verifier, resolves DNS and checks *each* address before connecting. Refused: loopback, private and CGNAT ranges, link-local (including the Azure instance metadata endpoint `169.254.169.254`), Azure's WireServer `168.63.129.16`, multicast and reserved ranges, and their IPv6 forms. Checking at connect time, not only when the URL is saved, defeats DNS rebinding.
 - **No redirects** are followed, by the agent or the verifier.
 - **Hard caps,** enforced by both the control plane and the agent: 200 virtual users, 300 requests/s, 600 s per run, one run per agent, 20 runs per user per day.
@@ -75,8 +75,9 @@ A load tester is a traffic cannon. These rules decide where it may point:
 
 ## Load model and accuracy
 
+- **Two load models:** the closed one below, and an open one where new users arrive at a planned rate and waiting counts as latency (no coordinated omission).
 - **Closed model:** each virtual user sends its steps one after another and waits for each answer. Throughput then follows Little's law, so *requests per second plateauing while virtual users grow* is the signature of saturation, and the report detects it.
-- **Known limitation:** a closed model under-reports latency under overload (coordinated omission), because a slow target slows the load down. The report says so. An open, arrival-rate model is on the roadmap.
+- **Known limitation:** a closed model under-reports latency under overload (coordinated omission), because a slow target slows the load down. The report says so, and the open model corrects for it.
 - **Percentiles are never averaged.** Each second and step has its own latency histogram, with 3 significant digits. Windows, steps and whole runs come from **merged** histograms, which is exact.
 - **Tested against known answers:**
   - against a local server that answers in 100 ms, at 50 virtual users, the measured p50 is within 100–110 ms;
@@ -105,7 +106,7 @@ In a real setup the gate would run against staging before production. Here, Slow
 
 ## Infrastructure and the Linux agent
 
-- Resources are created with the Azure CLI (Bicep mirroring them is on the roadmap).
+- Resources were created with the Azure CLI; [`infra/`](infra/main.bicep) mirrors them in Bicep, and `scripts/ops/infra-what-if.sh` shows any drift.
 - Managed identities everywhere: no SQL passwords and no secrets in app settings (Key Vault references).
 - The pipeline signs in through a workload-identity service connection scoped to the resource group.
 - The agent VM ([deploy/vm](deploy/vm), [runbook](docs/runbooks/vm-setup.md)):
@@ -118,6 +119,7 @@ In a real setup the gate would run against staging before production. Here, Slow
 ## Observability
 
 - Both apps export requests, dependencies, exceptions and structured logs to their own App Insights through OpenTelemetry.
+- The control plane adds its own metrics (runs by verdict and failure reason, ingestion time, heartbeat lag) and spans; the agent sends its health, its logs and one span per run, never anything per load request.
 - Under load, Slowshop samples at a fixed rate, so a test can't blow the daily ingestion cap.
 - Share tokens are redacted from request telemetry.
 - **Alerts** ([scripts/ops/create-alerts.sh](scripts/ops/create-alerts.sh)):
@@ -153,7 +155,7 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 
 ## Limitations and trade-offs
 
-- **The load model:** closed only (coordinated omission, above).
+- **The load model:** the default closed model under-reports latency under overload (coordinated omission, above).
 - **Scale:**
   - a single agent and a single region;
   - the control plane runs as one instance: SignalR and some signals live in memory, and scale-out would need Azure SignalR Service and a shared store;
@@ -161,22 +163,17 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 - **Cost choices:**
   - free-tier serverless SQL pauses when idle, so the first request after a pause waits for it to resume;
   - the agent VM is small (1 GB RAM) and off at night.
-- **Features not built yet:**
-  - live runs can't be shared yet: share links cover ended runs only;
-  - custom metrics and spans are not built; operations use request telemetry and structured logs.
 - **Infrastructure:**
   - one environment, with no staging;
-  - resources were created by CLI before Bicep;
+  - Bicep mirrors the resources, but nothing is deployed from it yet;
   - the SQL firewall allows Azure services instead of using Private Endpoints.
 
 ## Roadmap
 
-- **Open model:** constant arrival rate, latency from the intended send time.
 - **Distributed agents:** histograms already merge exactly.
 - **Agents on demand:** started by the control plane.
 - **Server-side breakdown in the report:** the target's slowest dependencies.
 - **Scheduled runs with trend dashboards.**
-- **Bicep for all resources.**
 - **Deployment slots.**
 - **Importing scenarios** from OpenAPI or HAR.
 
@@ -193,7 +190,8 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 | `tests` | xUnit tests (integration tests run against SQL Server in Docker) |
 | `pipelines` | Azure DevOps YAML pipeline |
 | `deploy/vm` | Agent VM: bootstrap, systemd units, sysctl, egress guard, deploy/rollback |
-| `scripts` | `perf-gate.sh` (CI gate), `publish-agent.sh`, `ops/create-alerts.sh` |
+| `scripts` | `perf-gate.sh` (CI gate), `publish-agent.sh`, `e2e.sh` (end-to-end test), `ops/` (alerts, infrastructure drift) |
+| `infra` | Bicep mirroring the Azure resources |
 | `docs` | Runbooks, KQL pack, load model, Slowshop bottlenecks |
 | `FULL_CONTEXT.md` | The specification and decision log (ADRs) the project is built from |
 
@@ -220,7 +218,7 @@ dotnet ef database update --project src/Breakpoint.Api --connection "$BP"
 dotnet ef database update --project src/Slowshop.Api --connection "$SHOP"
 
 # 4. Dev accounts (Development only): admin@breakpoint.local (Admin) and user@breakpoint.local (User)
-#    are created at startup with this password. Registration is closed; admins create other users.
+#    are created at startup with this password. Registration is closed by default; admins create other users.
 dotnet user-secrets set DevSeed:Password '<12+ chars, upper, lower, digit, symbol>' --project src/Breakpoint.Api
 #    user@ also gets a "Demo" project with the local Slowshop as a target and a sample scenario.
 #    For "Verify now" to succeed locally, Slowshop must publish the seeded token:
@@ -237,6 +235,9 @@ Checks before every commit:
 ```bash
 dotnet build && dotnet test
 cd web && npm run lint && npm run typecheck && npm test
+
+# End to end in a browser (about a minute; Docker): the API, an agent and Slowshop, all on this machine
+cd web && npx playwright install --only-shell chromium && npm run build && npm run e2e
 ```
 
 ## How this was built

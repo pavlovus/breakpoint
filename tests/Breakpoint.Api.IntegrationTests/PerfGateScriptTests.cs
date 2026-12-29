@@ -53,12 +53,17 @@ public sealed class PerfGateScriptTests
     public async Task A_breached_threshold_exits_1()
     {
         await using var api = await FakeCiApi.StartAsync();
-        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Failed, Summary(passed: false))));
+        var summary = Summary(passed: false);
+        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Failed, summary with
+        {
+            Checks = [.. summary.Checks, new ReportCheck(ThresholdMetric.P95LatencyMs, 300, 0, false, 1, "Search", NoData: true)],
+        })));
 
         var result = await RunScriptAsync(api);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Check:    FAIL P95LatencyMs = 1900 (limit 500)", result.Output, StringComparison.Ordinal);
+        Assert.Contains("Check:    FAIL [Search] P95LatencyMs = no requests (limit 300)", result.Output, StringComparison.Ordinal);
         Assert.Contains("performance gate FAILED", result.Output, StringComparison.Ordinal);
     }
 
@@ -197,6 +202,55 @@ public sealed class PerfGateScriptTests
         Assert.Contains("##vso[task.logissue type=error]performance gate FAILED", result.Output, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true, 0, "Baseline: PASS p95 was 110 ms, change 9.1 % (limit +15 %)")]
+    [InlineData(false, 1, "Baseline: FAIL p95 was 110 ms, change 9.1 % (limit +15 %)")]
+    public async Task A_regression_limit_decides_after_the_thresholds_passed(bool within, int exitCode, string line)
+    {
+        await using var api = await FakeCiApi.StartAsync();
+        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Passed, Summary(passed: true)) with
+        {
+            Baseline = new CiRunBaseline(Guid.NewGuid(), 110, 9.1, 15, within, ScenarioChanged: !within),
+        }));
+
+        var result = await RunScriptAsync(api, maxRegression: "15");
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Contains(line, result.Output, StringComparison.Ordinal);
+        Assert.Equal(!within, result.Output.Contains("edited after its baseline run", StringComparison.Ordinal));
+        Assert.Contains(api.Requests, r => r.Method == "GET" && r.Query == "?maxP95RegressionPercent=15");
+    }
+
+    [Fact]
+    public async Task Without_a_baseline_only_the_thresholds_count()
+    {
+        await using var api = await FakeCiApi.StartAsync();
+        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Passed, Summary(passed: true)) with
+        {
+            Baseline = new CiRunBaseline(null, null, null, 15, Passed: true, ScenarioChanged: false),
+        }));
+
+        var result = await RunScriptAsync(api, maxRegression: "15");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Baseline: none marked", result.Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("15%", 2)]
+    [InlineData("$(PerfGateMaxP95Regression)", 0)] // an undefined pipeline variable: the optional check is off
+    public async Task A_malformed_limit_is_refused_and_an_undefined_one_ignored(string limit, int exitCode)
+    {
+        await using var api = await FakeCiApi.StartAsync();
+        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Passed, Summary(passed: true))));
+
+        var result = await RunScriptAsync(api, maxRegression: limit);
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Equal(exitCode == 2, api.Requests.IsEmpty);
+        Assert.All(api.Requests, r => Assert.Equal(string.Empty, r.Query));
+    }
+
     private static CiRunResponse Run(RunStatus status, RunVerdict? verdict = null, CiRunSummary? summary = null) => new(
         RunId, status, verdict, 120, "3f2c1ab", null, null, "unused", "unused", summary);
 
@@ -206,7 +260,8 @@ public sealed class PerfGateScriptTests
         [new ReportCheck(ThresholdMetric.P95LatencyMs, 500, passed ? 120 : 1900, passed)]);
 
     private static async Task<(int ExitCode, string Output)> RunScriptAsync(
-        FakeCiApi api, string? label = null, int extraSeconds = 30, bool signalAfterFirstPoll = false, bool azurePipelines = false, string? scenarioId = null)
+        FakeCiApi api, string? label = null, int extraSeconds = 30, bool signalAfterFirstPoll = false, bool azurePipelines = false, string? scenarioId = null,
+        string? maxRegression = null)
     {
         var start = new ProcessStartInfo("bash") { RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(RepositoryRoot(), "scripts", "perf-gate.sh"));
@@ -221,6 +276,12 @@ public sealed class PerfGateScriptTests
         start.Environment["PERF_GATE_POLL_SECONDS"] = "0.1";
         start.Environment["PERF_GATE_EXTRA_SECONDS"] = extraSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         start.Environment.Remove("TF_BUILD");
+        start.Environment.Remove("PERF_GATE_MAX_P95_REGRESSION");
+        if (maxRegression is not null)
+        {
+            start.Environment["PERF_GATE_MAX_P95_REGRESSION"] = maxRegression;
+        }
+
         if (azurePipelines)
         {
             start.Environment["TF_BUILD"] = "True";
@@ -275,7 +336,7 @@ public sealed class PerfGateScriptTests
 
         public string Origin => _server.HttpOrigin;
 
-        public ConcurrentQueue<(string Method, string Path, string? Authorization, string Body)> Requests { get; } = new();
+        public ConcurrentQueue<(string Method, string Path, string? Authorization, string Body, string Query)> Requests { get; } = new();
 
         public ConcurrentQueue<(int Status, object Body)> Polls { get; } = new();
 
@@ -295,7 +356,7 @@ public sealed class PerfGateScriptTests
             using var reader = new StreamReader(context.Request.Body);
             var body = await reader.ReadToEndAsync();
             var (method, path) = (context.Request.Method, context.Request.Path.Value!);
-            Requests.Enqueue((method, path, context.Request.Headers.Authorization.ToString(), body));
+            Requests.Enqueue((method, path, context.Request.Headers.Authorization.ToString(), body, context.Request.QueryString.Value ?? string.Empty));
 
             var (status, answer) = (method, path) switch
             {

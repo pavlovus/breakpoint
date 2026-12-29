@@ -33,6 +33,7 @@ public sealed partial class AgentApiController(
     AgentPresence presence,
     RunReports reports,
     RunLiveFeed liveFeed,
+    PlatformMetrics metrics,
     ScenarioSecrets secrets,
     IOptions<SafetyLimits> limits,
     IOptions<AgentsOptions> agentsOptions,
@@ -41,6 +42,8 @@ public sealed partial class AgentApiController(
 {
     /// <summary>§17: a metrics batch is small; the limit applies to the decompressed body (gzip bombs).</summary>
     public const int MaxMetricsBytes = 4 * 1024 * 1024;
+
+    private static readonly TimeSpan SkippedRunRetryDelay = TimeSpan.FromMilliseconds(100);
 
     private Guid AgentId => Guid.Parse(User.FindFirst(AgentAuthenticationHandler.AgentIdClaim)!.Value);
 
@@ -94,6 +97,14 @@ public sealed partial class AgentApiController(
                 if (await TryAssignAsync(agentId, cancellationToken) is { } job)
                 {
                     return Ok(job);
+                }
+
+                if (await AnyQueuedAsync(cancellationToken))
+                {
+                    // The claim skipped a run that another transaction holds right now (READPAST): calling the queue
+                    // empty would leave that run waiting until the next one is queued.
+                    await Task.Delay(SkippedRunRetryDelay, cancellationToken);
+                    continue;
                 }
 
                 signals.Queue.MarkEmpty(version);
@@ -173,6 +184,9 @@ public sealed partial class AgentApiController(
             return new ContinueResponse(false);
         }
 
+        using var activity = PlatformActivities.Source.StartActivity("metrics.ingest");
+        activity?.SetTag("run.id", run.Id.ToString());
+        var startedAt = clock.GetTimestamp();
         var definition = JsonSerializer.Deserialize<ScenarioDefinition>(run.ScenarioSnapshot, ScenariosController.DefinitionJson)!;
         var rows = MetricsBatchReader.Read(
             run.Id, batch, definition.Steps.Count, run.PlannedDurationSeconds, limits.Value.MaxVirtualUsers, out var error);
@@ -210,6 +224,7 @@ public sealed partial class AgentApiController(
             await transaction.CommitAsync(cancellationToken);
         });
 
+        metrics.BatchStored(clock.GetElapsedTime(startedAt));
         await liveFeed.PublishSecondsAsync(run.Id, rows, cancellationToken);
 
         return new ContinueResponse(await ShouldContinueAsync(run, cancellationToken));
@@ -361,6 +376,16 @@ public sealed partial class AgentApiController(
         await liveFeed.PublishStatusAsync(assigned, cancellationToken);
         return new AgentJob(assigned.Id, assigned.TargetOrigin, definition, limits.Value);
     }
+
+    /// <summary>
+    /// Is a claimable run there at all, locked or not? <c>NOLOCK</c>, so it neither waits for the lock nor skips the
+    /// row; a dirty read only costs one more claim attempt.
+    /// </summary>
+    private async Task<bool> AnyQueuedAsync(CancellationToken cancellationToken) =>
+        (await db.Database.SqlQuery<int>($"""
+            SELECT TOP (1) 1 AS [Value] FROM [Runs] WITH (NOLOCK)
+            WHERE [Status] = N'Queued' AND [CancelRequested] = CAST(0 AS bit)
+            """).ToListAsync(cancellationToken)).Count > 0;
 
     private Task<Run?> FindOwnRunAsync(Guid id, CancellationToken cancellationToken, bool tracking = true)
     {

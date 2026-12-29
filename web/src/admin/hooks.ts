@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, postJson } from '../api/client'
-import type { Agent, AgentCredentials, AuditPage } from '../api/types'
-import type { Me } from '../auth/me'
+import type { AdminUser, Agent, AgentCredentials, AuditPage, Me } from '../api/types'
 
 /** Agents report every 10 s, so an open page is never much older than what the server knows. */
 export const AGENTS_POLL_MS = 10_000
@@ -39,7 +38,10 @@ export const useSetAgentEnabled = () =>
     adminKeys.agents,
   )
 
-export const useUsers = () => useQuery({ queryKey: adminKeys.users, queryFn: () => apiFetch<Me[]>('/api/admin/users') })
+export const useUsers = () => useQuery({ queryKey: adminKeys.users, queryFn: () => apiFetch<AdminUser[]>('/api/admin/users') })
+
+export const useSetUserEnabled = () =>
+  useAdminMutation(({ id, enabled }: { id: string; enabled: boolean }) => postJson<void>(`/api/admin/users/${id}/${enabled ? 'enable' : 'disable'}`), adminKeys.users)
 
 export interface NewUser {
   email: string

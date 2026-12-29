@@ -21,6 +21,8 @@ pr:
 variables:
   buildConfiguration: Release
   azureSubscription: azure-coursesmith-prod
+  # Applies the migrations. Meant to be an identity of its own: docs/runbooks/migration-identity.md (ADR-063).
+  migrationSubscription: azure-coursesmith-prod
   sqlServer: sql-coursesmith-pv7002.database.windows.net
   apiAppName: app-breakpoint-pv7002
   slowshopAppName: app-slowshop-pv7002
@@ -52,9 +54,17 @@ stages:
           - script: npm run lint && npm run typecheck && npm test && npm run build
             displayName: Web lint, typecheck, test, build
             workingDirectory: web
+          # openapi.json itself is compared with the API by an integration test below (ADR-060).
+          - script: npm run generate:api && git diff --exit-code -- src/api/schema.ts
+            displayName: API types match the OpenAPI document
+            workingDirectory: web
           - script: npm audit --audit-level=high
             displayName: npm audit (high+)
             workingDirectory: web
+
+          # The real comparison with Azure needs a sign-in: scripts/ops/infra-what-if.sh.
+          - script: az bicep build --file infra/main.bicep --stdout > /dev/null
+            displayName: Bicep compiles
 
           # --- .NET (warnings are errors; NuGet audit warnings on restore fail the build too)
           - script: dotnet tool restore
@@ -88,6 +98,27 @@ stages:
             condition: succeededOrFailed()
             inputs:
               summaryFileLocation: $(Agent.TempDirectory)/TestResults/**/*.cobertura.xml
+
+          # The whole product in a browser: the API with the SPA built above, a real agent and Slowshop (ADR-061).
+          - script: npx playwright install --with-deps --only-shell chromium
+            displayName: Install the test browser
+            workingDirectory: web
+          - script: scripts/e2e.sh
+            displayName: End-to-end test
+            env:
+              CONFIGURATION: $(buildConfiguration)
+              CI: 'true'
+          - task: PublishTestResults@2
+            displayName: Publish end-to-end result
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: web/test-results/e2e.xml
+              testRunTitle: End to end
+          - publish: web/test-results
+            artifact: e2e-$(System.JobAttempt)
+            displayName: Publish end-to-end logs and screenshots
+            condition: failed()
 
           # --- Deployables
           - script: |
@@ -145,12 +176,12 @@ stages:
           runOnce:
             deploy:
               steps:
-                # Runs as the service connection identity (db_ddladmin, §13.6); the web apps' identities
+                # Runs as the identity of this service connection (db_ddladmin, §13.6); the web apps' identities
                 # never get DDL rights. "Active Directory Default" picks up the az login of this task.
                 - task: AzureCLI@2
                   displayName: Apply database migrations
                   inputs:
-                    azureSubscription: $(azureSubscription)
+                    azureSubscription: $(migrationSubscription)
                     scriptType: bash
                     scriptLocation: inlineScript
                     workingDirectory: $(Pipeline.Workspace)/drop
@@ -279,3 +310,5 @@ stages:
               BREAKPOINT_URL: https://$(apiAppName).azurewebsites.net
               # Secret variables reach a script only when mapped explicitly.
               BREAKPOINT_CI_TOKEN: $(BreakpointCiToken)
+              # Optional: fail when p95 is this many % above the baseline run. Undefined = only the thresholds count.
+              PERF_GATE_MAX_P95_REGRESSION: $(PerfGateMaxP95Regression)

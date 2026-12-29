@@ -1,0 +1,22 @@
+// The agent's own view (scope: appi-coursesmith-prod, role breakpoint-agent, F-20). Empty until the agent has a
+// connection string in agent.env (docs/runbooks/vm-setup.md section 2).
+// The portal runs the block under the cursor (blocks are separated by blank lines), so each block stands alone.
+
+// 1) CPU above ~85 % during a run means the generator is the bottleneck, not the target.
+customMetrics
+| where cloud_RoleName == "breakpoint-agent" and name in ("agent.cpu_percent", "agent.memory_mb", "agent.open_sockets")
+| summarize highest = max(valueMax) by name, bin(timestamp, 1m)
+| render timechart
+
+// 2) Round trip of a metrics post, in ms: compare with ingest-latency.kql to tell the network from the server.
+customMetrics
+| where cloud_RoleName == "breakpoint-agent" and name == "agent.metrics.post_ms"
+| summarize averageMs = round(sum(valueSum) / sum(valueCount), 1), highestMs = round(max(valueMax), 1), posts = sum(valueCount) by bin(timestamp, 5m)
+| order by timestamp desc
+
+// 3) One row per run.
+dependencies
+| where cloud_RoleName == "breakpoint-agent" and name == "run"
+| project timestamp, runId = tostring(customDimensions["run.id"]), reason = tostring(customDimensions["run.reason"]),
+          saturated = tostring(customDimensions["run.agent_saturated"]), seconds = round(duration / 1000, 1), success
+| order by timestamp desc
