@@ -71,7 +71,7 @@ A load tester is a traffic cannon. These rules decide where it may point:
   - the VM has **no managed identity**, so even a failed SSRF check would find no token to steal;
   - an nftables rule drops the agent user's packets to the metadata endpoint and WireServer;
   - the systemd unit is hardened.
-- **Rules of engagement.** The Microsoft Cloud penetration testing rules prohibit denial-of-service testing. Breakpoint is built for capacity and SLO testing of your own systems within the caps above.
+- **Rules of engagement.** Microsoft's [security testing rules](https://www.microsoft.com/en-us/msrc/pentest-rules-of-engagement) prohibit denial-of-service testing, and encourage simulating high traffic on your own application hosted on Azure to evaluate its performance and scalability. Breakpoint is built for the second: capacity and SLO testing of your own systems, within the caps above.
 
 ## Load model and accuracy
 
