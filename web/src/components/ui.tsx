@@ -12,7 +12,7 @@ type Variant = 'primary' | 'signal' | 'secondary' | 'danger' | 'destructive' | '
 
 const variants: Record<Variant, string> = {
   primary: 'bg-ink text-surface shadow-sm hover:bg-ink-soft disabled:bg-ink/35',
-  signal: 'bg-signal text-white shadow-sm shadow-signal/25 hover:bg-signal-strong disabled:bg-signal/40 disabled:shadow-none',
+  signal: 'bg-signal text-on-signal shadow-sm shadow-signal/25 hover:bg-signal/85 disabled:bg-signal/40 disabled:shadow-none',
   secondary: 'border border-rule bg-surface text-ink shadow-xs hover:border-faint/70 hover:bg-sunken disabled:text-faint',
   danger: 'border border-fail/25 bg-surface text-fail hover:border-fail/45 hover:bg-fail-soft disabled:text-fail/45',
   // The confirmed form of a danger action: solid, so the second click is a deliberate one.

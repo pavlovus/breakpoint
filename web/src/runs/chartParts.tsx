@@ -29,6 +29,8 @@ export function Chart({ title, description, legend, height, children }: { title:
         </span>
       </figcaption>
       {/* A table next to the charts carries the same data for screen readers. */}
+      {/* The numbers are in the table below the charts. So the charts also turn off accessibilityLayer: it would put
+          them into the tab order, where a keyboard user would land on something hidden. */}
       <div className={`${height} w-full print:h-auto`} aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
           {children}

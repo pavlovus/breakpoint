@@ -16,7 +16,7 @@ export function LoadProfileChart({ stages, model, cap }: { stages: readonly Load
     <figure>
       <div className="h-48 w-full" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+          <AreaChart accessibilityLayer={false} data={points} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
             <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
             <XAxis dataKey="t" type="number" domain={[0, Math.max(total, 1)]} tickFormatter={(t: number) => `${t}s`} {...axis} tickMargin={8} />
             <YAxis allowDecimals={false} domain={[0, Math.max(peak, 1)]} {...axis} />

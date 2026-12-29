@@ -48,7 +48,7 @@ function TrendChart({ runs, title, description, dataKey, name, color, format, li
 
   return (
     <Chart title={title} description={description} legend={[]} height="h-48">
-      <LineChart data={data} margin={{ top: 12, right: 12, bottom: 0, left: -12 }} syncId="trend">
+      <LineChart accessibilityLayer={false} data={data} margin={{ top: 12, right: 12, bottom: 0, left: -12 }} syncId="trend">
         {grid}
         <XAxis
           dataKey="index"

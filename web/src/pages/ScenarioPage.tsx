@@ -89,6 +89,8 @@ function ScenarioEditor({ id }: { id: string }) {
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
       <BackLink to={`/projects/${data.projectId}?tab=scenarios`}>Scenarios</BackLink>
+      {/* The title on the screen is an input, which is no heading for a screen reader. */}
+      <h1 className="sr-only">Scenario {data.name}</h1>
       {/* Sticky under the app header: Save and Start stay in reach however long the scenario gets. */}
       <div className="sticky top-14 z-30 -mx-6 flex flex-wrap items-start justify-between gap-4 bg-paper px-6 py-3">
         <div className="min-w-64 flex-1">
@@ -144,7 +146,7 @@ function ScenarioEditor({ id }: { id: string }) {
       <Card className="space-y-3">
         <SectionTitle title="Target" />
         <div className="flex flex-wrap items-center gap-3">
-          <select className={`${inputClass} max-w-md font-mono`} {...register('targetId')}>
+          <select aria-label="Target" className={`${inputClass} max-w-md font-mono`} {...register('targetId')}>
             {targets.data?.map((t) => <option key={t.id} value={t.id}>{t.origin}</option>)}
           </select>
           {target ? <TargetStatusBadge status={target.status} /> : null}
@@ -192,7 +194,7 @@ function ScenarioEditor({ id }: { id: string }) {
         <ArrayError errors={errors.definition?.stages} />
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted">
-            <tr><th className="w-14 pb-2 font-medium">Stage</th><th className="pb-2 font-medium">Duration (s)</th><th className="pb-2 pl-3 font-medium">{open ? 'Ramp to new users per second' : 'Ramp to virtual users'}</th><th /></tr>
+            <tr><th className="w-14 pb-2 font-medium">Stage</th><th className="pb-2 font-medium">Duration (s)</th><th className="pb-2 pl-3 font-medium">{open ? 'Ramp to new users per second' : 'Ramp to virtual users'}</th><th><span className="sr-only">Actions</span></th></tr>
           </thead>
           <tbody>
             {stages.fields.map((field, index) => (

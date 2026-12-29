@@ -36,7 +36,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
         legend={[{ name: 'Requests/s', color: SERIES_COLORS.rps }, { name: 'Virtual users', color: SERIES_COLORS.vus, dashed: true }]}
         height="h-64"
       >
-        <ComposedChart data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
+        <ComposedChart accessibilityLayer={false} data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
           {grid}
           {xAxis}
           <YAxis yAxisId="rps" allowDecimals={false} {...axis} />
@@ -54,7 +54,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
         legend={[{ name: 'p50', color: SERIES_COLORS.p50 }, { name: 'p95', color: SERIES_COLORS.p95, strong: true }, { name: 'p99', color: SERIES_COLORS.p99 }]}
         height="h-64"
       >
-        <LineChart data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
+        <LineChart accessibilityLayer={false} data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
           {grid}
           {xAxis}
           <YAxis {...axis} tickFormatter={(ms: number) => formatMs(ms)} width={68} />
@@ -74,7 +74,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
         legend={[{ name: 'Errors', color: SERIES_COLORS.errors }]}
         height="h-44"
       >
-        <LineChart data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
+        <LineChart accessibilityLayer={false} data={points} margin={{ top: 12, right: 4, bottom: 0, left: -12 }} syncId="run">
           {grid}
           {xAxis}
           <YAxis {...axis} tickFormatter={(v: number) => `${v}%`} />
