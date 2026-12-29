@@ -119,6 +119,7 @@ In a real setup the gate would run against staging before production. Here, Slow
 ## Observability
 
 - Both apps export requests, dependencies, exceptions and structured logs to their own App Insights through OpenTelemetry.
+- The control plane adds its own metrics (runs by verdict and failure reason, ingestion time, heartbeat lag) and spans; the agent sends its health, its logs and one span per run, never anything per load request.
 - Under load, Slowshop samples at a fixed rate, so a test can't blow the daily ingestion cap.
 - Share tokens are redacted from request telemetry.
 - **Alerts** ([scripts/ops/create-alerts.sh](scripts/ops/create-alerts.sh)):
@@ -154,7 +155,7 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 
 ## Limitations and trade-offs
 
-- **The load model:** closed only (coordinated omission, above).
+- **The load model:** the default closed model under-reports latency under overload (coordinated omission, above).
 - **Scale:**
   - a single agent and a single region;
   - the control plane runs as one instance: SignalR and some signals live in memory, and scale-out would need Azure SignalR Service and a shared store;
@@ -163,8 +164,7 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
   - free-tier serverless SQL pauses when idle, so the first request after a pause waits for it to resume;
   - the agent VM is small (1 GB RAM) and off at night.
 - **Features not built yet:**
-  - live runs can't be shared yet: share links cover ended runs only;
-  - custom metrics and spans are not built; operations use request telemetry and structured logs.
+  - live runs can't be shared yet: share links cover ended runs only.
 - **Infrastructure:**
   - one environment, with no staging;
   - resources were created by CLI before Bicep;
@@ -220,7 +220,7 @@ dotnet ef database update --project src/Breakpoint.Api --connection "$BP"
 dotnet ef database update --project src/Slowshop.Api --connection "$SHOP"
 
 # 4. Dev accounts (Development only): admin@breakpoint.local (Admin) and user@breakpoint.local (User)
-#    are created at startup with this password. Registration is closed; admins create other users.
+#    are created at startup with this password. Registration is closed by default; admins create other users.
 dotnet user-secrets set DevSeed:Password '<12+ chars, upper, lower, digit, symbol>' --project src/Breakpoint.Api
 #    user@ also gets a "Demo" project with the local Slowshop as a target and a sample scenario.
 #    For "Verify now" to succeed locally, Slowshop must publish the seeded token:

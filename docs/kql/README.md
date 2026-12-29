@@ -10,6 +10,8 @@ Queries for Application Insights → **Logs** (FULL_CONTEXT §16.4). Open the ri
 | `runs-by-verdict.kql` | `appi-coursesmith-prod` | How many runs passed or failed, manual vs CI (how often the gate fails) |
 | `ingest-latency.kql` | `appi-coursesmith-prod` | How long the control plane takes to store a metrics batch |
 | `failed-requests.kql` | `appi-coursesmith-prod` | Which endpoints fail, and with which exceptions |
+| `agent-health.kql` | `appi-coursesmith-prod` | CPU, memory and sockets of the agent, how long its metrics posts take, and its runs |
+| `platform-metrics.kql` | `appi-coursesmith-prod` | Runs by outcome, ingestion time, heartbeat lag, failed verifications |
 | `trace-by-id.kql` | either | Everything that happened in one request (`operation_Id`) |
 | `slow-dependencies.kql` | `appi-slowshop-prod` | Which endpoints spend the most time in SQL, and how many SQL calls each request makes (N+1) |
 | `requests-during-run.kql` | `appi-slowshop-prod` | The target's side of one load test window |
