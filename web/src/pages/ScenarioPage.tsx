@@ -7,7 +7,7 @@ import { useDeleteScenario, useScenario, useStartRun, useTargets, useUpdateScena
 import { errorMessage } from '../components/format'
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, PlayIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { Alert, BackLink, Button, Card, Field, FieldMessage, inputClass, pageTitleClass, QueryState, TargetStatusBadge, textLinkClass } from '../components/ui'
-import { METHODS, newHeader, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
+import { METHODS, newExtraction, newHeader, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
 import { LoadProfileChart } from '../scenarios/LoadProfileChart'
 
 /** /scenarios/:id: steps, load profile with live preview, thresholds, timeout (FR-04 AC4). */
@@ -288,6 +288,7 @@ interface StepEditorProps {
 
 function StepEditor({ index, count, control, register, setValue, errors, onMove, onRemove }: StepEditorProps) {
   const headers = useFieldArray({ control, name: `definition.steps.${index}.headers` })
+  const extract = useFieldArray({ control, name: `definition.steps.${index}.extract` })
   const method = useWatch({ control, name: `definition.steps.${index}.method` })
   const e = errors.definition?.steps?.[index]
 
@@ -343,13 +344,66 @@ function StepEditor({ index, count, control, register, setValue, errors, onMove,
           <Button variant="ghost" className="-ml-2" disabled={headers.fields.length >= 10} onClick={() => headers.append(newHeader())}><PlusIcon />Header</Button>
         </div>
 
-        {method !== 'GET' && method !== 'DELETE' ? (
+        {(method !== 'GET' && method !== 'DELETE') || e?.body ? (
           <Field label="Body" error={e?.body?.message} hint="JSON or text, max 16 KB. Set Content-Type in the headers." className="mt-3 animate-rise">
             <textarea rows={4} className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.body`)} />
           </Field>
         ) : null}
+
+        <div className="mt-3 space-y-2">
+          {extract.fields.length > 0 ? (
+            <p className="text-xs text-muted">
+              Taken from this step's response. Later steps use a value as <code className="font-mono">{'{{name}}'}</code> in their path, headers or body.
+            </p>
+          ) : null}
+          {extract.fields.map((field, x) => (
+            <ExtractionRow key={field.id} step={index} index={x} control={control} register={register} errors={e?.extract?.[x]} onRemove={() => extract.remove(x)} />
+          ))}
+          <FieldError message={e?.extract?.root?.message ?? e?.extract?.message} />
+          <Button variant="ghost" className="-ml-2" disabled={extract.fields.length >= 5} onClick={() => extract.append(newExtraction())}><PlusIcon />Extract a value</Button>
+        </div>
       </fieldset>
     </li>
+  )
+}
+
+interface ExtractionRowProps {
+  step: number
+  index: number
+  control: Control<ScenarioForm>
+  register: UseFormRegister<ScenarioForm>
+  errors?: { name?: { message?: string }; expression?: { message?: string } }
+  onRemove: () => void
+}
+
+/** A value for later steps (F-16): its name, and where in the response it is. */
+function ExtractionRow({ step, index, control, register, errors, onRemove }: ExtractionRowProps) {
+  const path = `definition.steps.${step}.extract.${index}` as const
+  const source = useWatch({ control, name: `${path}.source` })
+  const label = `Step ${step + 1} value ${index + 1}`
+
+  return (
+    <div className="flex animate-rise flex-wrap items-start gap-2">
+      <div className="w-1/4 min-w-28">
+        <input aria-label={`${label} name`} placeholder="token" className={`${inputClass} font-mono`} aria-invalid={!!errors?.name} {...register(`${path}.name`)} />
+        <FieldError message={errors?.name?.message} />
+      </div>
+      <select aria-label={`${label} source`} className={`${inputClass} w-auto`} {...register(`${path}.source`)}>
+        <option value="JsonBody">JSON body</option>
+        <option value="Header">Header</option>
+      </select>
+      <div className="min-w-40 flex-1">
+        <input
+          aria-label={`${label} expression`}
+          placeholder={source === 'Header' ? 'X-Request-Id' : 'data.items[0].id'}
+          className={`${inputClass} font-mono`}
+          aria-invalid={!!errors?.expression}
+          {...register(`${path}.expression`)}
+        />
+        <FieldError message={errors?.expression?.message} />
+      </div>
+      <Button variant="ghost" onClick={onRemove} aria-label={`Remove value ${index + 1}`}>Remove</Button>
+    </div>
   )
 }
 

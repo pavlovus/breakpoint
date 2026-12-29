@@ -40,8 +40,8 @@ const baseRun: Run = {
 
 const scenario: ScenarioDefinition = {
   steps: [
-    { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0 },
-    { name: 'Search', method: 'GET', path: '/api/products/search?q=a', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0 },
+    { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
+    { name: 'Search', method: 'GET', path: '/api/products/search?q=a', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
   ],
   stages: [{ durationSeconds: 120, targetVirtualUsers: 60 }],
   requestTimeoutSeconds: 10,
@@ -53,7 +53,7 @@ const point = (second: number): RunPoint => ({
 })
 
 const stats = (p95Ms: number) => ({
-  requests: 1000, successes: 990, httpErrors: 10, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, errors: 10, errorRatePercent: 1,
+  requests: 1000, successes: 990, httpErrors: 10, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, extractionErrors: 0, errors: 10, errorRatePercent: 1,
   seconds: 120, averageRequestsPerSecond: 8.3, maxRequestsPerSecond: 20, peakVirtualUsers: 60,
   p50Ms: 90, p90Ms: 300, p95Ms, p99Ms: 900, maxMs: 1200, statusCodes: { '200': 990, '503': 10 },
 })

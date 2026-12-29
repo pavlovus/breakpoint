@@ -21,7 +21,19 @@ const optionalNumber = (min: number, max: number, message: string) =>
     return Number.isFinite(n) && n >= min && n <= max
   }, message)
 
-export function pathError(path: string): string | undefined {
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,49})\s*\}\}/g
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,49}$/
+const JSON_PATH = /^(?:[^.[\]]*[^.[\]\s][^.[\]]*|\[\d{1,9}\])(?:\.[^.[\]]*[^.[\]\s][^.[\]]*|\[\d{1,9}\])*$/
+
+/** Same rules as the server's JsonValuePath; a leading "$." is allowed. */
+const isJsonPath = (text: string) => JSON_PATH.test(text.replace(/^\$(?:\.|(?=\[))/, ''))
+
+/** Names used as {{name}} in a text (F-16). */
+const placeholders = (text: string): string[] => [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!)
+
+export function pathError(template: string): string | undefined {
+  // A placeholder stands for an encoded value: check the path as it will look once it is filled in.
+  const path = template.replace(PLACEHOLDER, 'x')
   if (!path.startsWith('/')) return 'Path must start with /.'
   if (path.startsWith('//') || path.includes('\\')) return 'Path cannot change the origin (no //host, no backslashes).'
   if (/[\s#]/.test(path) || [...path].some((c) => c.charCodeAt(0) < 32)) return 'No spaces, control characters or #fragment (use %20).'
@@ -35,6 +47,16 @@ const headerSchema = z.object({
   /** Set for a stored secret, whose value the API never returns: saving it with an empty value keeps it (ADR-046). */
   secretId: z.string().nullable(),
 }).refine((h) => !h.isSecret || h.value !== '' || h.secretId !== null, { message: 'Enter the secret value.', path: ['value'] })
+
+const extractionSchema = z.object({
+  name: z.string().regex(VARIABLE_NAME, 'Letters, digits and _ only; not starting with a digit.'),
+  source: z.enum(['JsonBody', 'Header']),
+  expression: z.string().max(200, 'At most 200 characters.'),
+}).superRefine((e, ctx) => {
+  if (e.source === 'JsonBody' ? !isJsonPath(e.expression) : !HEADER_TOKEN.test(e.expression)) {
+    ctx.addIssue({ code: 'custom', path: ['expression'], message: e.source === 'JsonBody' ? 'Enter a JSON path like data.items[0].id.' : 'Enter the name of a response header.' })
+  }
+})
 
 const stepSchema = z.object({
   name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
@@ -54,7 +76,27 @@ const stepSchema = z.object({
   body: z.string().refine((b) => new TextEncoder().encode(b).length <= 16 * 1024, 'Body must be at most 16 KB.'),
   expectedStatus: optionalNumber(100, 599, 'Status must be between 100 and 599.'),
   thinkTimeMs: int(0, 10_000, 'Think time'),
+  extract: z.array(extractionSchema).max(5, 'At most 5 values.').superRefine((extract, ctx) => {
+    extract.forEach((e, i) => {
+      if (extract.findIndex((other) => other.name === e.name) < i) ctx.addIssue({ code: 'custom', message: 'Extracted twice in this step.', path: [i, 'name'] })
+    })
+  }),
 })
+
+/** Every {{name}} must be extracted by an earlier step; its own values don't exist yet when a step is sent. */
+function checkPlaceholders(steps: z.infer<typeof stepSchema>[], ctx: z.RefinementCtx) {
+  const known = new Set<string>()
+  steps.forEach((step, i) => {
+    const check = (text: string, ...path: (string | number)[]) => {
+      const unknown = placeholders(text).find((name) => !known.has(name))
+      if (unknown) ctx.addIssue({ code: 'custom', message: `{{${unknown}}} is not extracted by an earlier step.`, path: [i, ...path] })
+    }
+    check(step.path, 'path')
+    step.headers.forEach((h, j) => check(h.value, 'headers', j, 'value'))
+    check(step.body, 'body')
+    step.extract.forEach((e) => known.add(e.name))
+  })
+}
 
 const stageSchema = z.object({
   durationSeconds: int(1, CAPS.maxDurationSeconds, 'Duration'),
@@ -65,7 +107,7 @@ export const scenarioFormSchema = z.object({
   name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
   targetId: z.string().min(1, 'Choose a target.'),
   definition: z.object({
-    steps: z.array(stepSchema).min(1, 'Add at least one step.').max(10, 'At most 10 steps.'),
+    steps: z.array(stepSchema).min(1, 'Add at least one step.').max(10, 'At most 10 steps.').superRefine(checkPlaceholders),
     stages: z
       .array(stageSchema)
       .min(1, 'Add at least one stage.')
@@ -93,7 +135,9 @@ export type StepForm = ScenarioForm['definition']['steps'][number]
 
 export const newHeader = (): StepForm['headers'][number] => ({ name: '', value: '', isSecret: false, secretId: null })
 
-export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0 })
+export const newExtraction = (): StepForm['extract'][number] => ({ name: '', source: 'JsonBody', expression: '' })
+
+export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0, extract: [] })
 
 const fromOptional = (s: string): number | null => (s.trim() === '' ? null : Number(s))
 const toOptional = (n: number | null | undefined): string => (n === null || n === undefined ? '' : String(n))
@@ -111,6 +155,7 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
         body: s.body ?? '',
         expectedStatus: toOptional(s.expectedStatus),
         thinkTimeMs: s.thinkTimeMs,
+        extract: (s.extract ?? []).map((e) => ({ ...e })),
       })),
       stages: definition.stages.map((s) => ({ ...s })),
       requestTimeoutSeconds: definition.requestTimeoutSeconds,
@@ -137,6 +182,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       body: s.body === '' ? null : s.body,
       expectedStatus: fromOptional(s.expectedStatus),
       thinkTimeMs: s.thinkTimeMs,
+      extract: s.extract,
     })),
     stages: form.definition.stages,
     requestTimeoutSeconds: form.definition.requestTimeoutSeconds,
@@ -146,7 +192,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
 
 /** A sensible starting point for "New scenario": a short ramp to 10 users, then hold. */
 export const defaultDefinition = (): ScenarioDefinition => ({
-  steps: [{ name: 'Home page', method: 'GET', path: '/', headers: [], body: null, expectedStatus: null, thinkTimeMs: 500 }],
+  steps: [{ name: 'Home page', method: 'GET', path: '/', headers: [], body: null, expectedStatus: null, thinkTimeMs: 500, extract: [] }],
   stages: [
     { durationSeconds: 30, targetVirtualUsers: 10 },
     { durationSeconds: 60, targetVirtualUsers: 10 },

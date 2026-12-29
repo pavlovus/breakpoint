@@ -41,6 +41,15 @@ export interface ScenarioStep {
   body: string | null
   expectedStatus: number | null
   thinkTimeMs: number
+  /** Values taken from the response, for {{name}} in later steps. */
+  extract: StepExtraction[]
+}
+
+export interface StepExtraction {
+  name: string
+  source: 'JsonBody' | 'Header'
+  /** A JSON path like data.items[0].id, or a header name. */
+  expression: string
 }
 
 export interface LoadStage {
@@ -144,6 +153,7 @@ export interface ReportStats {
   timeouts: number
   connectionErrors: number
   bodyTooLarge: number
+  extractionErrors: number
   errors: number
   errorRatePercent: number
   seconds: number
@@ -184,7 +194,7 @@ export interface RunReport {
     errors: {
       stepIndex: number
       stepName: string
-      kind: 'HttpError' | 'Timeout' | 'ConnectionError'
+      kind: 'HttpError' | 'Timeout' | 'ConnectionError' | 'ExtractionError'
       statusCode: number | null
       count: number
       firstSecond: number

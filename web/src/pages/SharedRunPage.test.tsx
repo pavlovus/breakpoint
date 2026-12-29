@@ -9,7 +9,7 @@ import { stubFetch } from '../test/fetchStub'
 const token = 'bps_' + 'A'.repeat(43)
 
 const stats = {
-  requests: 1000, successes: 1000, httpErrors: 0, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, errors: 0, errorRatePercent: 0,
+  requests: 1000, successes: 1000, httpErrors: 0, timeouts: 0, connectionErrors: 0, bodyTooLarge: 0, extractionErrors: 0, errors: 0, errorRatePercent: 0,
   seconds: 60, averageRequestsPerSecond: 16.7, maxRequestsPerSecond: 20, peakVirtualUsers: 10,
   p50Ms: 90, p90Ms: 200, p95Ms: 240, p99Ms: 300, maxMs: 400, statusCodes: { '200': 1000 },
 }

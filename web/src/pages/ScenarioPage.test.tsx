@@ -95,6 +95,24 @@ describe('ScenarioPage', () => {
     expect(sent).toMatchObject({ name: 'Browse v2', targetId: 't1', version: 3 })
   })
 
+  it('adds a value to extract and sends it', async () => {
+    let sent: Scenario | undefined
+    stubApi((body) => (sent = body as Scenario))
+    renderEditor()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Extract a value' }))
+    fireEvent.input(screen.getByLabelText('Step 1 value 1 name'), { target: { value: 'etag' } })
+    fireEvent.change(screen.getByLabelText('Step 1 value 1 source'), { target: { value: 'Header' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Enter the name of a response header.')).toBeDefined()
+
+    fireEvent.input(screen.getByLabelText('Step 1 value 1 expression'), { target: { value: 'ETag' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toBeDefined())
+    expect(sent!.definition.steps[0]!.extract).toEqual([{ name: 'etag', source: 'Header', expression: 'ETag' }])
+  })
+
   describe('secret headers', () => {
     const withHeader = (secretId: string): Scenario => {
       const definition = defaultDefinition()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScenarioDefinition } from '../api/types'
-import { defaultDefinition, newHeader, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from './form'
+import { defaultDefinition, newHeader, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from './form'
 
 const valid = (): ScenarioForm => toForm('Browse', 'target-1', defaultDefinition())
 
@@ -63,12 +63,56 @@ describe('scenario form schema', () => {
   })
 })
 
+describe('extracted values', () => {
+  const twoSteps = (): ScenarioForm => {
+    const form = valid()
+    form.definition.steps = [
+      { ...newStep(), extract: [{ name: 'token', source: 'JsonBody', expression: 'data.token' }] },
+      { ...newStep(), method: 'POST', path: '/me/{{token}}', headers: [{ ...newHeader(), name: 'Authorization', value: 'Bearer {{ token }}' }], body: '{"t":"{{token}}"}' },
+    ]
+    return form
+  }
+
+  it('can be used by later steps', () => {
+    expect(errorPaths(twoSteps())).toEqual([])
+  })
+
+  it('cannot be used by the step itself or an earlier one', () => {
+    const form = twoSteps()
+    form.definition.steps.reverse()
+    expect(errorPaths(form)).toEqual(['definition.steps.0.path', 'definition.steps.0.headers.0.value', 'definition.steps.0.body'])
+  })
+
+  it.each(['token', '$.token', 'data.items[0].id', '[0].id', '$[0][1]', 'data.access-token'])('accepts JSON path %s', (expression) => {
+    const form = twoSteps()
+    form.definition.steps[0]!.extract[0]!.expression = expression
+    expect(errorPaths(form)).toEqual([])
+  })
+
+  // Same list as the server's JsonValuePath tests.
+  it.each(['', ' ', '$.', 'a.', '.a', 'a..b', 'a[', 'a[]', 'a[-1]', 'a[*]', 'a[0]b', 'a]'])('rejects JSON path "%s"', (expression) => {
+    const form = twoSteps()
+    form.definition.steps[0]!.extract[0]!.expression = expression
+    expect(errorPaths(form)).toEqual(['definition.steps.0.extract.0.expression'])
+  })
+
+  it('rejects bad names, duplicates and bad header names', () => {
+    const form = twoSteps()
+    form.definition.steps[0]!.extract = [
+      { name: 'token', source: 'Header', expression: 'X Bad' },
+      { name: 'token', source: 'Header', expression: 'X-Ok' },
+      { name: '1a', source: 'Header', expression: 'X-Ok' },
+    ]
+    expect(errorPaths(form).sort()).toEqual(['definition.steps.0.extract.0.expression', 'definition.steps.0.extract.1.name', 'definition.steps.0.extract.2.name'])
+  })
+})
+
 describe('form ↔ API conversion', () => {
   it('round-trips a definition, mapping empty strings to null', () => {
     const definition: ScenarioDefinition = {
       steps: [
-        { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0 },
-        { name: 'Order', method: 'POST', path: '/api/orders', headers: [{ name: 'Content-Type', value: 'application/json' }], body: '{}', expectedStatus: 201, thinkTimeMs: 250 },
+        { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [{ name: 'id', source: 'JsonBody', expression: 'items[0].id' }] },
+        { name: 'Order', method: 'POST', path: '/api/orders', headers: [{ name: 'Content-Type', value: 'application/json' }], body: '{}', expectedStatus: 201, thinkTimeMs: 250, extract: [] },
       ],
       stages: [{ durationSeconds: 60, targetVirtualUsers: 50 }],
       requestTimeoutSeconds: 10,
