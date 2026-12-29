@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Breakpoint.Api.IntegrationTests;
 
@@ -24,6 +26,28 @@ public sealed class AdminUsersTests(SqlServerFixture sql)
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         admin.Dispose();
     }
+
+    [Fact]
+    public async Task Creating_a_user_is_audited_without_the_email_and_a_rejected_one_is_not()
+    {
+        await using var factory = new ApiFactory(sql.ConnectionString);
+        var (admin, adminUser) = await factory.LoginAsNewUserAsync(Roles.Admin);
+        var email = $"{Guid.NewGuid():N}@test.local";
+
+        await admin.PostAsJsonAsync("/api/admin/users", new { email, displayName = "X", password = "short" }, Ct);
+        var created = await admin.PostAsJsonAsync("/api/admin/users", new { email, displayName = "New", password = ApiFactory.Password, isAdmin = true }, Ct);
+        var userId = (await created.Content.ReadFromJsonAsync<CreatedUser>(Ct))!.Id;
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var entries = await scope.ServiceProvider.GetRequiredService<AppDbContext>().AuditEntries
+            .Where(a => a.UserId == adminUser.Id).ToListAsync(Ct);
+        var entry = Assert.Single(entries);
+        Assert.Equal(("user.create", "AppUser", userId.ToString()), (entry.Action, entry.EntityType, entry.EntityId));
+        Assert.Equal("""{"isAdmin":true}""", entry.Details);
+        admin.Dispose();
+    }
+
+    private sealed record CreatedUser(Guid Id);
 
     [Fact]
     public async Task User_cannot_create_users()
