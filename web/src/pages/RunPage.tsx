@@ -6,6 +6,7 @@ import { errorMessage, formatDateTime, formatMs, formatPercent } from '../compon
 import { AlertIcon, CompareIcon, ExternalIcon, FlagIcon, InfoIcon, LinkIcon, StopIcon } from '../components/icons'
 import { table } from '../components/table'
 import { Alert, BackLink, Button, CopyButton, Fact, pageTitleClass, QueryState, RunStatusBadge, Skeleton, VerdictBadge } from '../components/ui'
+import { ExportButtons } from '../runs/ExportButtons'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
 import { elapsedSeconds, endReason, isActive } from '../runs/status'
@@ -54,9 +55,10 @@ function RunView({ run }: { run: Run }) {
     <>
       <RunHeader run={run} />
       {!active ? (
-        <div className="flex flex-wrap items-center gap-2 border-y border-rule-soft py-3">
+        <div className="flex flex-wrap items-center gap-2 border-y border-rule-soft py-3 print:hidden">
           <BaselineBar run={run} />
           {run.startedAt ? <TelemetryLink run={run} /> : null}
+          {report.data ? <ExportButtons run={run} report={report.data} /> : null}
           <ShareBar runId={run.id} />
         </div>
       ) : null}
@@ -167,6 +169,7 @@ function RunHeader({ run }: { run: Run }) {
         <Fact label={elapsed === null ? 'Duration' : 'Elapsed'}>
           {elapsed === null ? `${formatDuration(run.plannedDurationSeconds)} planned` : `${formatDuration(elapsed)} of ${formatDuration(run.plannedDurationSeconds)}`}
         </Fact>
+        {active ? null : <Fact label="Ran">{formatDateTime(run.startedAt ?? run.queuedAt)}</Fact>}
         <Fact label="Peak load">{peakLoad(run)}</Fact>
         {run.label ? <Fact label="Label"><span className="font-mono text-[13px]">{run.label}</span></Fact> : null}
         {run.trigger === 'CI' ? <Fact label="Trigger">started by CI</Fact> : null}

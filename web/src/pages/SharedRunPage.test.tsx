@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunReport, SharedRun } from '../api/types'
@@ -64,6 +64,24 @@ describe('SharedRunPage', () => {
     expect(screen.getByRole('region', { name: 'Charts' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/api/auth/me')
+  })
+
+  it('downloads the report as Markdown', async () => {
+    stubFetch({ [`/api/shared/${token}`]: { status: 200, body: shared } })
+    let blob: Blob | undefined
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: (b: Blob) => { blob = b; return 'blob:x' }, revokeObjectURL: () => {} }))
+    let fileName = ''
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { fileName = this.download })
+
+    renderAt(`/r/${token}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Markdown' }))
+    click.mockRestore()
+
+    expect(fileName).toBe('breakpoint-slowshop-smoke-2026-12-13.md')
+    const text = await blob!.text()
+    expect(text).toContain('# Slowshop smoke')
+    // The file may travel further than the link: the token must not be in it.
+    expect(text).not.toContain(token)
   })
 
   it('explains a revoked or unknown link', async () => {

@@ -5,6 +5,7 @@ import type { SharedRun } from '../api/types'
 import { errorMessage, formatDateTime } from '../components/format'
 import { BrandMark } from '../components/icons'
 import { Alert, Badge, Fact, pageTitleClass, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
+import { ExportButtons } from '../runs/ExportButtons'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
 import { formatDuration, peakLoad } from '../scenarios/loadProfile'
@@ -19,7 +20,7 @@ export function SharedRunPage() {
       {/* React hoists these into <head>: keep shared reports out of search engines, and the token out of Referer headers. */}
       <meta name="robots" content="noindex, nofollow" />
       <meta name="referrer" content="no-referrer" />
-      <header className="sticky top-0 z-40 border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
+      <header className="sticky top-0 z-40 print:hidden border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
           <span className="flex items-center gap-2 text-[15px] font-semibold tracking-tight font-stretch-semi-expanded">
             <BrandMark className="h-6 w-6" />
@@ -62,6 +63,7 @@ function SharedRunView({ run }: { run: SharedRun }) {
           <Fact label="Peak load">{peakLoad(run)}</Fact>
           {run.label ? <Fact label="Label"><span className="font-mono text-[13px]">{run.label}</span></Fact> : null}
         </dl>
+        <ExportButtons run={run} report={report} />
       </header>
       <ReportSection
         status={run.status}
