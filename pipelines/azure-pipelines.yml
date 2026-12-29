@@ -103,14 +103,17 @@ stages:
           - script: npx playwright install --with-deps --only-shell chromium
             displayName: Install the test browser
             workingDirectory: web
-          - script: scripts/e2e.sh
+          - script: |
+              echo '##vso[task.setvariable variable=endToEndStarted]true'
+              scripts/e2e.sh
             displayName: End-to-end test
             env:
               CONFIGURATION: $(buildConfiguration)
               CI: 'true'
           - task: PublishTestResults@2
             displayName: Publish end-to-end result
-            condition: succeededOrFailed()
+            # Without a started test there is nothing to publish, and an error here would hide the step that really failed.
+            condition: and(succeededOrFailed(), eq(variables['endToEndStarted'], 'true'))
             inputs:
               testResultsFormat: JUnit
               testResultsFiles: web/test-results/e2e.xml
@@ -118,7 +121,7 @@ stages:
           - publish: web/test-results
             artifact: e2e-$(System.JobAttempt)
             displayName: Publish end-to-end logs and screenshots
-            condition: failed()
+            condition: and(failed(), eq(variables['endToEndStarted'], 'true'))
 
           # --- Deployables
           - script: |
