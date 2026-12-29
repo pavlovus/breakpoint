@@ -252,4 +252,32 @@ public sealed class ScenarioValidatorTests
         Assert.Contains("steps", errors.Keys);
         Assert.Contains("stages", errors.Keys);
     }
+
+    private static ScenarioDefinition Open(int arrivalsPerSecond, int thinkTimeMs = 0) => Valid with
+    {
+        LoadModel = LoadModel.Open,
+        Steps = [Valid.Steps[0] with { ThinkTimeMs = thinkTimeMs }, Valid.Steps[1] with { ThinkTimeMs = 10_000 }],
+        Stages = [new LoadStage(60, 0, arrivalsPerSecond)],
+    };
+
+    [Fact]
+    public void An_open_scenario_is_limited_by_requests_per_second_over_all_steps()
+    {
+        Assert.Empty(Validate(Open(150))); // × 2 steps = the cap; the pause after the last step doesn't count
+        Assert.Contains("stages[0].targetArrivalsPerSecond", Validate(Open(151)).Keys);
+        Assert.Contains("stages[0].targetArrivalsPerSecond", Validate(Open(-1)).Keys);
+        Assert.Contains("stages", Validate(Open(0)).Keys);
+        Assert.Equal((0, 150), (Open(150).PeakVirtualUsers, Open(150).PeakArrivalsPerSecond));
+        Assert.Null(Valid.PeakArrivalsPerSecond);
+    }
+
+    [Fact]
+    public void An_open_scenario_whose_users_think_too_long_for_the_cap_is_rejected()
+    {
+        Assert.Empty(Validate(Open(39, thinkTimeMs: 5_000)));
+        Assert.Contains("stages", Validate(Open(40, thinkTimeMs: 5_000)).Keys); // 40/s × 5 s = all 200 users, only thinking
+    }
+
+    [Fact]
+    public void An_unknown_load_model_is_rejected() => Assert.Contains("loadModel", Validate(Valid with { LoadModel = (LoadModel)5 }).Keys);
 }

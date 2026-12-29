@@ -57,7 +57,12 @@ public static partial class ScenarioValidator
         }
 
         ValidateSteps(definition.Steps, Add);
-        ValidateStages(definition.Stages, limits, Add);
+        if (definition.LoadModel is not (LoadModel.Closed or LoadModel.Open))
+        {
+            Add("loadModel", "Load model must be Closed or Open.");
+        }
+
+        ValidateStages(definition, limits, Add);
 
         if (definition.RequestTimeoutSeconds is < 1 or > MaxRequestTimeoutSeconds)
         {
@@ -290,8 +295,12 @@ public static partial class ScenarioValidator
         }
     }
 
-    private static void ValidateStages(IReadOnlyList<LoadStage>? stages, SafetyLimits limits, Action<string, string> add)
+    private static void ValidateStages(ScenarioDefinition definition, SafetyLimits limits, Action<string, string> add)
     {
+        var stages = definition.Stages;
+        var open = definition.LoadModel == LoadModel.Open;
+        // Every arrival sends each step once, so this keeps the plan within the requests/s cap.
+        var maxArrivals = limits.MaxRequestsPerSecond / Math.Max(1, definition.Steps?.Count ?? 1);
         if (stages is null || stages.Count is 0 or > MaxStages)
         {
             add("stages", $"A load profile needs 1 to {MaxStages} stages.");
@@ -314,13 +323,20 @@ public static partial class ScenarioValidator
                 add($"stages[{i}].durationSeconds", "Duration must be at least 1 second.");
             }
 
-            if (stage.TargetVirtualUsers < 0 || stage.TargetVirtualUsers > limits.MaxVirtualUsers)
+            if (open && (stage.TargetArrivalsPerSecond < 0 || stage.TargetArrivalsPerSecond > maxArrivals))
+            {
+                add(
+                    $"stages[{i}].targetArrivalsPerSecond",
+                    $"New users per second must be between 0 and {maxArrivals}: {limits.MaxRequestsPerSecond} requests/s divided by the number of steps.");
+            }
+
+            if (!open && (stage.TargetVirtualUsers < 0 || stage.TargetVirtualUsers > limits.MaxVirtualUsers))
             {
                 add($"stages[{i}].targetVirtualUsers", $"Virtual users must be between 0 and {limits.MaxVirtualUsers}.");
             }
 
             total += Math.Max(stage.DurationSeconds, 0);
-            peak = Math.Max(peak, stage.TargetVirtualUsers);
+            peak = Math.Max(peak, open ? stage.TargetArrivalsPerSecond : stage.TargetVirtualUsers);
         }
 
         if (total > limits.MaxDurationSeconds)
@@ -330,7 +346,17 @@ public static partial class ScenarioValidator
 
         if (peak < 1)
         {
-            add("stages", "At least one stage must have 1 or more virtual users.");
+            add("stages", $"At least one stage must have 1 or more {(open ? "new users per second" : "virtual users")}.");
+        }
+
+        if (open && definition.Steps is { Count: > 1 } steps)
+        {
+            // Little's law: users in progress ≥ arrivals/s × the time each one only thinks. The last pause is skipped.
+            var thinkSeconds = steps.Take(steps.Count - 1).Sum(s => Math.Max(0, s?.ThinkTimeMs ?? 0)) / 1000.0;
+            if (peak * thinkSeconds >= limits.MaxVirtualUsers)
+            {
+                add("stages", $"{peak} new users per second who think for {thinkSeconds:0.#} s need more than the {limits.MaxVirtualUsers} virtual users a run may have. Lower the rate or the think times.");
+            }
         }
     }
 

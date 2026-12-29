@@ -43,7 +43,7 @@ public sealed partial class RunExecutor(
     private async Task ExecuteCoreAsync(AgentJob job, CancellationToken stoppingToken)
     {
         var settings = options.Value;
-        LogJobReceived(job.RunId, job.Scenario.PeakVirtualUsers, job.Scenario.TotalDurationSeconds);
+        LogJobReceived(job.RunId, job.Scenario.PeakVirtualUsers, job.Scenario.PeakArrivalsPerSecond, job.Scenario.TotalDurationSeconds);
 
         bool start;
         try
@@ -248,8 +248,8 @@ public sealed partial class RunExecutor(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId}: job received ({VirtualUsers} VUs, {DurationSeconds} s)")]
-    private partial void LogJobReceived(Guid runId, int virtualUsers, int durationSeconds);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Run {RunId}: job received ({VirtualUsers} VUs, {ArrivalsPerSecond} new users/s, {DurationSeconds} s)")]
+    private partial void LogJobReceived(Guid runId, int virtualUsers, int? arrivalsPerSecond, int durationSeconds);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {RunId}: could not acknowledge the start; not generating load")]
     private partial void LogStartFailed(Exception exception, Guid runId);
