@@ -93,6 +93,27 @@ stages:
             inputs:
               summaryFileLocation: $(Agent.TempDirectory)/TestResults/**/*.cobertura.xml
 
+          # The whole product in a browser: the API with the SPA built above, a real agent and Slowshop (ADR-061).
+          - script: npx playwright install --with-deps --only-shell chromium
+            displayName: Install the test browser
+            workingDirectory: web
+          - script: scripts/e2e.sh
+            displayName: End-to-end test
+            env:
+              CONFIGURATION: $(buildConfiguration)
+              CI: 'true'
+          - task: PublishTestResults@2
+            displayName: Publish end-to-end result
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: web/test-results/e2e.xml
+              testRunTitle: End to end
+          - publish: web/test-results
+            artifact: e2e-$(System.JobAttempt)
+            displayName: Publish end-to-end logs and screenshots
+            condition: failed()
+
           # --- Deployables
           - script: |
               set -euo pipefail
