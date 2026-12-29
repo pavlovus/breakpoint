@@ -1036,7 +1036,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 
 ---
 
-## 22. Decision Log (ADR summaries; full ADRs in `docs/adr/`)
+## 22. Decision Log (the ADRs; there are no separate files)
 
 | ID | Date | Decision | Alternatives considered | Reason |
 |---|---|---|---|---|
