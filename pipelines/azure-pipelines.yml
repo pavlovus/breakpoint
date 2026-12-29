@@ -279,3 +279,5 @@ stages:
               BREAKPOINT_URL: https://$(apiAppName).azurewebsites.net
               # Secret variables reach a script only when mapped explicitly.
               BREAKPOINT_CI_TOKEN: $(BreakpointCiToken)
+              # Optional: fail when p95 is this many % above the baseline run. Undefined = only the thresholds count.
+              PERF_GATE_MAX_P95_REGRESSION: $(PerfGateMaxP95Regression)
