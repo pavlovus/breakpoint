@@ -144,6 +144,38 @@ public sealed class RunAnalyzerTests
     }
 
     [Fact]
+    public void A_step_limit_is_checked_against_that_step_alone()
+    {
+        // 95 of 100 requests are fast: the run as a whole is within its limit, the slow step is not within its own.
+        var scenario = Scenario(new ScenarioThresholds { P95LatencyMs = 500 });
+        scenario = scenario with
+        {
+            Steps = [scenario.Steps[0] with { Thresholds = new() { P95LatencyMs = 200, MaxErrorRatePercent = 0 } }, scenario.Steps[1] with { Thresholds = new() { P99LatencyMs = 1000 } }],
+        };
+
+        var analysis = RunAnalyzer.Analyze(scenario, [Row(0, 0, 96, latencyMs: 100), Row(0, 1, 4, latencyMs: 3000)], 300);
+
+        Assert.Equal(
+            [(null, ThresholdMetric.P95LatencyMs, true), ("List", ThresholdMetric.P95LatencyMs, true), ("List", ThresholdMetric.ErrorRatePercent, true), ("Order", ThresholdMetric.P99LatencyMs, false)],
+            analysis.Checks.Select(c => (c.StepName, c.Metric, c.Passed)));
+        Assert.Equal(3000, analysis.Checks[3].Measured, tolerance: 30);
+        Assert.Equal(1, analysis.Checks[3].StepIndex);
+        Assert.Equal(RunVerdict.Failed, analysis.VerdictFor(completed: true, agentSaturated: false));
+    }
+
+    [Fact]
+    public void A_step_that_never_ran_does_not_meet_its_limits()
+    {
+        var scenario = Scenario();
+        scenario = scenario with { Steps = [scenario.Steps[0], scenario.Steps[1] with { Thresholds = new() { P95LatencyMs = 500, MaxErrorRatePercent = 1 } }] };
+
+        var checks = RunAnalyzer.Analyze(scenario, [Row(0, 0, 10), Row(0, 1, 0)], 300).Checks;
+
+        Assert.Equal(2, checks.Count);
+        Assert.All(checks, c => Assert.True(c is { NoData: true, Passed: false }));
+    }
+
+    [Fact]
     public void Only_a_completed_run_with_data_on_an_unsaturated_agent_gets_a_pass_or_fail()
     {
         var withData = RunAnalyzer.Analyze(Scenario(new ScenarioThresholds { P95LatencyMs = 500 }), [Row(0, 0, 10), Row(0, 1, 10)], 300);

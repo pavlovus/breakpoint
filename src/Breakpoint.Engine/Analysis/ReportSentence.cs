@@ -10,6 +10,7 @@ namespace Breakpoint.Engine.Analysis;
 /// </summary>
 public static class ReportSentence
 {
+    private const int MaxMissedLimits = 3;
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     public static string Build(RunAnalysis analysis, string targetName, ScenarioThresholds? thresholds)
@@ -29,8 +30,15 @@ public static class ReportSentence
             var reached = peak is null
                 ? $"~{Count(analysis.Overall.PeakVirtualUsers)} virtual users (~{Count(analysis.Overall.AverageRequestsPerSecond)} req/s)"
                 : Load(peak);
-            sentence = $"{targetName} reached {reached} with p95 {Latency(analysis.Overall.P95Us)} over the whole run. "
-                + "No thresholds were set, so there is no pass/fail verdict.";
+            sentence = $"{targetName} reached {reached} with p95 {Latency(analysis.Overall.P95Us)} over the whole run.";
+            if (analysis.Checks.Count == 0)
+            {
+                sentence += " No thresholds were set, so there is no pass/fail verdict.";
+            }
+            else if (analysis.ThresholdsMet)
+            {
+                sentence += " Every step stayed within its own limits.";
+            }
         }
         else if (capacity.CapacityPoint is { } point && capacity.FirstBreach is { } breach)
         {
@@ -47,6 +55,14 @@ public static class ReportSentence
         else
         {
             sentence = "The run was too short or too uneven for a capacity estimate (it needs at least two 10-second windows in a row).";
+        }
+
+        // The capacity above is judged by the limits of the whole run; a step can miss its own without them noticing.
+        var missed = analysis.Checks.Where(c => c.StepName is not null && !c.Passed).ToList();
+        if (missed.Count > 0)
+        {
+            var more = missed.Count > MaxMissedLimits ? $" and {missed.Count - MaxMissedLimits} more" : string.Empty;
+            sentence += $" Limits of single steps were missed: {string.Join(", ", missed.Take(MaxMissedLimits).Select(Missed))}{more}.";
         }
 
         if (capacity.Saturation is { } saturation)
@@ -77,6 +93,16 @@ public static class ReportSentence
             _ => string.Create(Invariant, $"{ms:0.#} ms"),
         };
     }
+
+    /// <summary>"Search (p95 1.2 s, limit 500 ms)".</summary>
+    private static string Missed(ThresholdCheck check) => check.NoData
+        ? $"{check.StepName} (no requests)"
+        : check.Metric switch
+        {
+            ThresholdMetric.ErrorRatePercent => $"{check.StepName} ({Percent(check.Measured)} % errors, limit {Percent(check.Limit)} %)",
+            ThresholdMetric.P99LatencyMs => $"{check.StepName} (p99 {LatencyMs(check.Measured)}, limit {LatencyMs(check.Limit)})",
+            _ => $"{check.StepName} (p95 {LatencyMs(check.Measured)}, limit {LatencyMs(check.Limit)})",
+        };
 
     private static string Load(AnalysisWindow window) =>
         $"{Users(window)} (~{Count(window.RequestsPerSecond)} req/s)";

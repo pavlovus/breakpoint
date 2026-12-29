@@ -52,6 +52,9 @@ public sealed record ScenarioStep
 
     /// <summary>Values taken from the response, for <c>{{name}}</c> in later steps (F-16, ADR-050).</summary>
     public IReadOnlyList<StepExtraction> Extract { get; init; } = [];
+
+    /// <summary>Limits for this step alone, checked in addition to those of the whole run.</summary>
+    public ScenarioThresholds? Thresholds { get; init; }
 }
 
 /// <summary>
@@ -97,7 +100,7 @@ public enum LoadModel
 /// <summary>The load model decides which target counts; the other one is kept but not used.</summary>
 public sealed record LoadStage(int DurationSeconds, int TargetVirtualUsers, int TargetArrivalsPerSecond = 0);
 
-/// <summary>Pass/fail criteria of a run (FR-04 AC1). Absent values are not checked.</summary>
+/// <summary>Pass/fail criteria of a run or of one of its steps (FR-04 AC1). Absent values are not checked.</summary>
 public sealed record ScenarioThresholds
 {
     public double? P95LatencyMs { get; init; }

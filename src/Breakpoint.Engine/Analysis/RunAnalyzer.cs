@@ -96,8 +96,19 @@ public sealed record StepStats(int StepIndex, string Name, string Method, string
 /// </summary>
 public sealed record ErrorGroup(int StepIndex, string StepName, ErrorKind Kind, int? StatusCode, long Count, int FirstSecond);
 
-/// <summary>A threshold of the scenario against the whole run (latency in ms, error rate in %).</summary>
-public sealed record ThresholdCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed);
+/// <summary>
+/// A threshold against what was measured (latency in ms, error rate in %): of the whole run, or of the step
+/// <see cref="StepIndex"/>. A step that never sent a request (<see cref="NoData"/>) fails its checks: a limit nobody
+/// measured was not met.
+/// </summary>
+public sealed record ThresholdCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed)
+{
+    public int? StepIndex { get; init; }
+
+    public string? StepName { get; init; }
+
+    public bool NoData { get; init; }
+}
 
 /// <summary>
 /// Open model (ADR-051): users planned to arrive while the run lasted, and those whose first request was answered or
@@ -190,7 +201,7 @@ public static class RunAnalyzer
                 .OrderByDescending(s => s.Stats.P95Us).ThenBy(s => s.StepIndex)],
             [.. errors.Select(e => new ErrorGroup(e.Key.Step, steps[e.Key.Step].Name, e.Key.Kind, e.Key.Code, e.Value.Count, e.Value.FirstSecond))
                 .OrderByDescending(e => e.Count).ThenBy(e => e.FirstSecond).ThenBy(e => e.StepIndex)],
-            Checks(scenario.Thresholds, overallStats),
+            [.. Checks(scenario.Thresholds, overallStats), .. steps.SelectMany((step, i) => StepChecks(step, i, perStep[i].ToStats()))],
             CapacityAnalyzer.Analyze(windows, scenario.Thresholds, maxRequestsPerSecond))
         {
             Arrivals = scenario.LoadModel == LoadModel.Open && perStep.Length > 0
@@ -238,22 +249,29 @@ public static class RunAnalyzer
         }
     }
 
-    private static List<ThresholdCheck> Checks(ScenarioThresholds? thresholds, RunStats overall)
+    private static IEnumerable<ThresholdCheck> StepChecks(ScenarioStep step, int index, RunStats stats)
+    {
+        var noData = stats.Requests == 0;
+        return Checks(step.Thresholds, stats)
+            .Select(c => c with { Passed = c.Passed && !noData, StepIndex = index, StepName = step.Name, NoData = noData });
+    }
+
+    private static List<ThresholdCheck> Checks(ScenarioThresholds? thresholds, RunStats stats)
     {
         var checks = new List<ThresholdCheck>();
         if (thresholds?.P95LatencyMs is { } p95)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.P95LatencyMs, p95, overall.P95Us / 1000.0, overall.P95Us <= p95 * 1000));
+            checks.Add(new ThresholdCheck(ThresholdMetric.P95LatencyMs, p95, stats.P95Us / 1000.0, stats.P95Us <= p95 * 1000));
         }
 
         if (thresholds?.P99LatencyMs is { } p99)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.P99LatencyMs, p99, overall.P99Us / 1000.0, overall.P99Us <= p99 * 1000));
+            checks.Add(new ThresholdCheck(ThresholdMetric.P99LatencyMs, p99, stats.P99Us / 1000.0, stats.P99Us <= p99 * 1000));
         }
 
         if (thresholds?.MaxErrorRatePercent is { } errors)
         {
-            checks.Add(new ThresholdCheck(ThresholdMetric.ErrorRatePercent, errors, overall.ErrorRatePercent, overall.ErrorRatePercent <= errors));
+            checks.Add(new ThresholdCheck(ThresholdMetric.ErrorRatePercent, errors, stats.ErrorRatePercent, stats.ErrorRatePercent <= errors));
         }
 
         return checks;

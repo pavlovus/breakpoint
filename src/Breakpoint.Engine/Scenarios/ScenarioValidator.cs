@@ -69,15 +69,7 @@ public static partial class ScenarioValidator
             Add("requestTimeoutSeconds", $"Request timeout must be between 1 and {MaxRequestTimeoutSeconds} seconds.");
         }
 
-        if (definition.Thresholds is { } thresholds)
-        {
-            ValidateLatency(thresholds.P95LatencyMs, "thresholds.p95LatencyMs", Add);
-            ValidateLatency(thresholds.P99LatencyMs, "thresholds.p99LatencyMs", Add);
-            if (thresholds.MaxErrorRatePercent is < 0 or > 100)
-            {
-                Add("thresholds.maxErrorRatePercent", "Error rate threshold must be between 0 and 100 %.");
-            }
-        }
+        ValidateThresholds(definition.Thresholds, "thresholds", Add);
 
         return Freeze(errors);
     }
@@ -133,6 +125,7 @@ public static partial class ScenarioValidator
                 add($"{key}.thinkTimeMs", $"Think time must be between 0 and {MaxThinkTimeMs} ms.");
             }
 
+            ValidateThresholds(step.Thresholds, $"{key}.thresholds", add);
             ValidatePlaceholders(step, key, known, add);
             ValidateExtractions(step.Extract, key, known, add);
         }
@@ -357,6 +350,21 @@ public static partial class ScenarioValidator
             {
                 add("stages", $"{peak} new users per second who think for {thinkSeconds:0.#} s need more than the {limits.MaxVirtualUsers} virtual users a run may have. Lower the rate or the think times.");
             }
+        }
+    }
+
+    private static void ValidateThresholds(ScenarioThresholds? thresholds, string key, Action<string, string> add)
+    {
+        if (thresholds is null)
+        {
+            return;
+        }
+
+        ValidateLatency(thresholds.P95LatencyMs, $"{key}.p95LatencyMs", add);
+        ValidateLatency(thresholds.P99LatencyMs, $"{key}.p99LatencyMs", add);
+        if (thresholds.MaxErrorRatePercent is < 0 or > 100)
+        {
+            add($"{key}.maxErrorRatePercent", "Error rate threshold must be between 0 and 100 %.");
         }
     }
 

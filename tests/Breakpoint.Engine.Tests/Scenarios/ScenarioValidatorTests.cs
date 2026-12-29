@@ -168,6 +168,14 @@ public sealed class ScenarioValidatorTests
         Assert.Contains("thresholds.maxErrorRatePercent", errors.Keys);
     }
 
+    [Fact]
+    public void Limits_of_a_step_follow_the_same_rules_under_the_steps_key()
+    {
+        var step = Valid.Steps[0] with { Thresholds = new ScenarioThresholds { P95LatencyMs = 60_001, P99LatencyMs = 100, MaxErrorRatePercent = -1 } };
+
+        Assert.Equal(["steps[0].thresholds.p95LatencyMs", "steps[0].thresholds.maxErrorRatePercent"], Validate(WithStep(step)).Keys);
+    }
+
     private static ScenarioDefinition LoginThen(ScenarioStep next, params StepExtraction[] extract) => Valid with
     {
         Steps = [new ScenarioStep { Name = "Login", Method = "POST", Path = "/login", Extract = extract }, next],

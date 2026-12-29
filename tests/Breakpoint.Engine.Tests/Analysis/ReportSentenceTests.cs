@@ -64,6 +64,41 @@ public sealed class ReportSentenceTests
     }
 
     [Fact]
+    public void Missed_step_limits_are_named_after_the_capacity()
+    {
+        static ThresholdCheck Check(string step, ThresholdMetric metric, double limit, double measured, bool passed = false, bool noData = false) =>
+            new(metric, limit, measured, passed) { StepName = step, NoData = noData };
+        var analysis = Analysis([W(0, 10, 50, 100), W(1, 20, 100, 110)], Slo) with
+        {
+            Checks =
+            [
+                new ThresholdCheck(ThresholdMetric.P95LatencyMs, 500, 110, true),
+                Check("Home", ThresholdMetric.P95LatencyMs, 500, 90, passed: true),
+                Check("Search", ThresholdMetric.P95LatencyMs, 500, 1200),
+                Check("Search", ThresholdMetric.ErrorRatePercent, 0.5, 2),
+                Check("Order", ThresholdMetric.P99LatencyMs, 500, 0, noData: true),
+                Check("Pay", ThresholdMetric.P99LatencyMs, 500, 700),
+            ],
+        };
+
+        Assert.EndsWith(
+            "at the load tested. Limits of single steps were missed: Search (p95 1.2 s, limit 500 ms), Search (2 % errors, limit 0.5 %), Order (no requests) and 1 more.",
+            ReportSentence.Build(analysis, Host, Slo),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void With_step_limits_only_there_is_a_verdict()
+    {
+        var analysis = Analysis([W(0, 10, 40, 100), W(1, 30, 120, 100)], null) with
+        {
+            Checks = [new ThresholdCheck(ThresholdMetric.P95LatencyMs, 500, 100, true) { StepName = "Home" }],
+        };
+
+        Assert.EndsWith("over the whole run. Every step stayed within its own limits.", ReportSentence.Build(analysis, Host, null), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_plateau_at_the_rate_cap_blames_the_cap_not_the_target()
     {
         var sentence = ReportSentence.Build(Analysis([W(0, 100, 290, 100), W(1, 150, 299, 100), W(2, 200, 300, 100)], Slo, rateCap: 300), Host, Slo);
