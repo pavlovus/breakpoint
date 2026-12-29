@@ -1,4 +1,5 @@
 import type { RouteObject } from 'react-router'
+import { RequireAdmin } from './auth/RequireAdmin'
 import { RequireAuth } from './auth/RequireAuth'
 import { AppShell } from './components/AppShell'
 import { LoginPage } from './pages/LoginPage'
@@ -23,6 +24,15 @@ export const routes: RouteObject[] = [
           { path: '/scenarios/:id', lazy: async () => ({ Component: (await import('./pages/ScenarioPage')).ScenarioPage }) },
           { path: '/runs/:id', lazy: async () => ({ Component: (await import('./pages/RunPage')).RunPage }) },
           { path: '/runs/:a/compare/:b', lazy: async () => ({ Component: (await import('./pages/ComparePage')).ComparePage }) },
+          {
+            element: <RequireAdmin />,
+            children: [
+              // Lazy: most people never open them.
+              { path: '/admin/agents', lazy: async () => ({ Component: (await import('./admin/AgentsPage')).AgentsPage }) },
+              { path: '/admin/users', lazy: async () => ({ Component: (await import('./admin/UsersPage')).UsersPage }) },
+              { path: '/admin/audit', lazy: async () => ({ Component: (await import('./admin/AuditPage')).AuditPage }) },
+            ],
+          },
         ],
       },
     ],

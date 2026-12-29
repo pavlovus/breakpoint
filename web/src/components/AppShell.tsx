@@ -1,5 +1,6 @@
 import { Link, Outlet, useNavigate } from 'react-router'
-import { useMe } from '../auth/me'
+import { KillSwitch } from '../admin/KillSwitch'
+import { isAdmin, useMe } from '../auth/me'
 import { useLogout } from '../auth/session'
 import { BrandMark, SignOutIcon } from './icons'
 import { Button } from './ui'
@@ -27,6 +28,14 @@ export function AppShell() {
             Breakpoint
           </Link>
           <div className="flex items-center gap-2 text-sm">
+            {isAdmin(me.data) ? (
+              <>
+                <KillSwitch />
+                <Link to="/admin/agents" viewTransition className="rounded-lg px-3 py-2 font-medium text-muted transition-colors hover:bg-ink/[0.06] hover:text-ink">
+                  Admin
+                </Link>
+              </>
+            ) : null}
             {name ? (
               <span className="flex items-center gap-2 pr-1 text-ink-soft">
                 <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full bg-ink text-[11px] font-semibold text-surface">
