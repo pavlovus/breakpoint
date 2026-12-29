@@ -32,6 +32,7 @@ builder.Services.AddSingleton(_ =>
     ControlPlaneClient.Configure(http, agentOptions);
     return new ControlPlaneClient(http);
 });
+builder.AddAgentTelemetry();
 builder.Services.AddSingleton<RunExecutor>();
 builder.Services.AddHostedService<AgentWorker>();
 builder.Services.AddHostedService<HeartbeatService>();

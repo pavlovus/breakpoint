@@ -16,6 +16,8 @@
 
   <ItemGroup Label="Hosting / telemetry">
     <PackageVersion Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
+    <!-- The version the AspNetCore package above brings, so both apps export alike. -->
+    <PackageVersion Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.8.3" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />
   </ItemGroup>

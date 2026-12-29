@@ -8,9 +8,11 @@ using Breakpoint.Engine.Execution;
 using Breakpoint.Engine.Safety;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentOptions = agent::Breakpoint.Agent.AgentOptions;
 using AgentStatus = agent::Breakpoint.Agent.AgentStatus;
+using AgentTelemetry = agent::Breakpoint.Agent.AgentTelemetry;
 using ControlPlaneClient = agent::Breakpoint.Agent.ControlPlaneClient;
 using RunExecutor = agent::Breakpoint.Agent.RunExecutor;
 using OptionsFactory = Microsoft.Extensions.Options.Options;
@@ -96,6 +98,7 @@ public sealed class EndToEndRunTests(SqlServerFixture sql)
             client,
             new LoadRunner(AddressGuard.PublicOrLoopback),
             new AgentStatus(options),
+            new AgentTelemetry(h.Factory.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>()),
             OptionsFactory.Create(options),
             OptionsFactory.Create(SafetyLimits.Default),
             TimeProvider.System,
