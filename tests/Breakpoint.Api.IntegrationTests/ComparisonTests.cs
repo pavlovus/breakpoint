@@ -136,6 +136,44 @@ public sealed class ComparisonTests(SqlServerFixture sql)
         Assert.False(await h.WithDbAsync(db => db.Runs.IgnoreQueryFilters().AnyAsync(r => r.IsBaseline, Ct)));
     }
 
+    [Fact]
+    public async Task The_trend_lists_the_completed_runs_of_the_scenario_oldest_first()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var agent = await h.RegisterAgentAsync();
+        var first = await CompletedRunAsync(h, agent, listMs: 100, searchMs: 100);
+        h.Clock.Advance(TimeSpan.FromMinutes(1));
+        var second = await CompletedRunAsync(h, agent, listMs: 300, searchMs: 300);
+        await CompletedRunAsync(h, agent, scenarioId: await h.CreateScenarioAsync()); // another scenario
+        (await MarkAsync(h, first)).EnsureSuccessStatusCode();
+        // As after late metrics: no summary, so it is computed again.
+        await h.WithDbAsync(db => db.RunSummaries.IgnoreQueryFilters().Where(s => s.RunId == second).ExecuteDeleteAsync(Ct));
+        h.Clock.Advance(TimeSpan.FromMinutes(1));
+        var cancelled = await h.StartRunAsync();
+        (await h.User.PostAsync($"/api/runs/{cancelled.Id}/cancel", null, Ct)).EnsureSuccessStatusCode();
+
+        var trend = await h.User.GetFromJsonAsync<TrendDto[]>($"/api/scenarios/{h.ScenarioId}/trend", RunHarness.Json, Ct);
+
+        Assert.Equal([first, second], trend!.Select(p => p.RunId));
+        Assert.Equal([true, false], trend!.Select(p => p.IsBaseline));
+        Assert.InRange(trend![0].P95Ms, 99, 102);
+        Assert.InRange(trend[1].P95Ms, 297, 306);
+        Assert.All(trend, p => Assert.Equal((20.0, 0.0, 10), (p.RequestsPerSecond, p.ErrorRatePercent, p.PeakVirtualUsers)));
+    }
+
+    [Fact]
+    public async Task The_trend_of_another_users_scenario_is_not_found()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (stranger, _) = await h.Factory.LoginAsNewUserAsync();
+        using var _stranger = stranger;
+
+        Assert.Empty((await h.User.GetFromJsonAsync<TrendDto[]>($"/api/scenarios/{h.ScenarioId}/trend", RunHarness.Json, Ct))!);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"/api/scenarios/{h.ScenarioId}/trend", Ct)).StatusCode);
+    }
+
+    private sealed record TrendDto(Guid RunId, bool IsBaseline, double P95Ms, double RequestsPerSecond, double ErrorRatePercent, int PeakVirtualUsers);
+
     private sealed record BaselineDto(Guid Id, bool IsBaseline);
 
     private sealed record PageDto(BaselineDto[] Items);

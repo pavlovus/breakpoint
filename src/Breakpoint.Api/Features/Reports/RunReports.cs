@@ -60,7 +60,7 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
         // A purged run has nothing left to compute from: its summary stays valid whatever its version (ADR-047).
         if (stored is not null && (stored.FormatVersion == FormatVersion || run.HistogramsPurgedAt is not null))
         {
-            return ToReport(run, stored.ComputedAt, JsonSerializer.Deserialize<RunReportContent>(stored.Summary, Json)!);
+            return ToReport(run, stored.ComputedAt, Read(stored.Summary));
         }
 
         var (content, verdict) = await StageSummaryAsync(run, cancellationToken);
@@ -83,6 +83,8 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
 
         return ToReport(run, clock.GetUtcNow(), content);
     }
+
+    internal static RunReportContent Read(string summary) => JsonSerializer.Deserialize<RunReportContent>(summary, Json)!;
 
     private static RunReport ToReport(Run run, DateTimeOffset computedAt, RunReportContent content) =>
         new(run.Id, run.Status, run.Verdict, run.AgentSaturated, computedAt, content);
