@@ -235,6 +235,9 @@ Checks before every commit:
 ```bash
 dotnet build && dotnet test
 cd web && npm run lint && npm run typecheck && npm test
+
+# End to end in a browser (about a minute; Docker): the API, an agent and Slowshop, all on this machine
+cd web && npx playwright install --only-shell chromium && npm run build && npm run e2e
 ```
 
 ## How this was built
