@@ -99,9 +99,18 @@ public sealed record ErrorGroup(int StepIndex, string StepName, ErrorKind Kind, 
 /// <summary>A threshold of the scenario against the whole run (latency in ms, error rate in %).</summary>
 public sealed record ThresholdCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed);
 
+/// <summary>
+/// Open model (ADR-051): users planned to arrive while the run lasted, and those whose first request was answered or
+/// failed. The others were still waiting, for a free virtual user or for that answer.
+/// </summary>
+public sealed record ArrivalStats(long Planned, long Served);
+
 public sealed record RunAnalysis(
     RunStats Overall, IReadOnlyList<StepStats> Steps, IReadOnlyList<ErrorGroup> Errors, IReadOnlyList<ThresholdCheck> Checks, CapacityResult Capacity)
 {
+    /// <summary>Null in the closed model.</summary>
+    public ArrivalStats? Arrivals { get; init; }
+
     public bool HasData => Overall.Requests > 0;
 
     /// <summary>True also when there are no thresholds: nothing was breached.</summary>
@@ -133,7 +142,8 @@ public static class RunAnalyzer
         var perStep = steps.Select(_ => new Accumulator()).ToArray();
         var errors = new Dictionary<(int Step, ErrorKind Kind, int? Code), (long Count, int FirstSecond)>();
         var windows = new List<AnalysisWindow>();
-        var window = new WindowAccumulator();
+        var window = new WindowAccumulator(scenario);
+        var lastSecond = -1;
 
         var bySecond = samples.Where(s => s.StepIndex >= 0 && s.StepIndex < steps.Count).GroupBy(s => s.Second).OrderBy(g => g.Key);
         foreach (var second in bySecond)
@@ -144,6 +154,7 @@ public static class RunAnalyzer
                 window.CloseInto(windows);
             }
 
+            lastSecond = second.Key;
             window.Start = windowStart;
             var requests = 0;
             var virtualUsers = 0;
@@ -180,7 +191,12 @@ public static class RunAnalyzer
             [.. errors.Select(e => new ErrorGroup(e.Key.Step, steps[e.Key.Step].Name, e.Key.Kind, e.Key.Code, e.Value.Count, e.Value.FirstSecond))
                 .OrderByDescending(e => e.Count).ThenBy(e => e.FirstSecond).ThenBy(e => e.StepIndex)],
             Checks(scenario.Thresholds, overallStats),
-            CapacityAnalyzer.Analyze(windows, scenario.Thresholds, maxRequestsPerSecond));
+            CapacityAnalyzer.Analyze(windows, scenario.Thresholds, maxRequestsPerSecond))
+        {
+            Arrivals = scenario.LoadModel == LoadModel.Open && perStep.Length > 0
+                ? new ArrivalStats((long)Math.Round(LoadProfile.ArrivalsUntil(scenario.Stages, lastSecond + 1)), perStep[0].Requests)
+                : null,
+        };
     }
 
     /// <summary>"HTTP 503", "timeouts", ... as the report sentence names the dominant error.</summary>
@@ -250,6 +266,8 @@ public static class RunAnalyzer
         private long _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _extractionErrors;
         private int _seconds, _maxRequestsPerSecond, _peakVirtualUsers;
 
+        public long Requests => _requests;
+
         public void AddCounts(SecondSample row)
         {
             _requests += row.Requests;
@@ -281,7 +299,7 @@ public static class RunAnalyzer
     }
 
     /// <summary>Collects one 10 s window; reuses its histogram for the next one.</summary>
-    private sealed class WindowAccumulator
+    private sealed class WindowAccumulator(ScenarioDefinition scenario)
     {
         private readonly LatencyHistogram _histogram = new();
         private readonly Dictionary<(ErrorKind, int?), long> _errors = [];
@@ -309,6 +327,12 @@ public static class RunAnalyzer
             _virtualUserSeconds += virtualUsers;
         }
 
+        private double PlannedArrivalsPerSecond()
+        {
+            var end = Math.Min(Start + CapacityAnalyzer.WindowSeconds, scenario.TotalDurationSeconds);
+            return end <= Start ? 0 : (LoadProfile.ArrivalsUntil(scenario.Stages, end) - LoadProfile.ArrivalsUntil(scenario.Stages, Start)) / (end - Start);
+        }
+
         /// <summary>Adds the window unless it is too short to judge or nothing happened in it, then starts over.</summary>
         public void CloseInto(List<AnalysisWindow> windows)
         {
@@ -320,6 +344,7 @@ public static class RunAnalyzer
                     _histogram.ValueAtPercentile(95), _histogram.ValueAtPercentile(99))
                 {
                     TopError = top is { } t ? Describe(t.Item1, t.Item2) : null,
+                    ArrivalsPerSecond = scenario.LoadModel == LoadModel.Open ? PlannedArrivalsPerSecond() : null,
                 });
             }
 

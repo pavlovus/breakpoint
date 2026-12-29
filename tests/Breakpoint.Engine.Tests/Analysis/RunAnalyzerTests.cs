@@ -235,4 +235,20 @@ public sealed class RunAnalyzerTests
         var window = analysis.Capacity.Windows[1];
         Assert.Equal((60, "responses without an expected value"), (window.Errors, window.TopError));
     }
+
+    [Fact]
+    public void The_open_model_measures_windows_by_their_planned_arrivals()
+    {
+        var scenario = Scenario(new ScenarioThresholds { P95LatencyMs = 500 }) with
+        {
+            LoadModel = LoadModel.Open,
+            Stages = [new LoadStage(10, 0, 20), new LoadStage(10, 0, 20), new LoadStage(5, 0, 0)],
+        };
+
+        var analysis = RunAnalyzer.Analyze(scenario, Enumerable.Range(0, 26).Select(second => Row(second, 0, ok: 10)), 300);
+
+        Assert.Equal([10, 20, 10], analysis.Capacity.Windows.Select(w => w.ArrivalsPerSecond!.Value)); // the third is 5 s of ramp-down
+        Assert.Equal(new ArrivalStats(350, 260), analysis.Arrivals);
+        Assert.Null(RunAnalyzer.Analyze(Scenario(), [Row(0, 0, ok: 1)], 300).Arrivals);
+    }
 }

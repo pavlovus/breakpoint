@@ -97,4 +97,25 @@ public sealed class ReportSentenceTests
     [InlineData(12_000_000, "12 s")]
     public void Latencies_are_written_for_people(long microseconds, string expected) =>
         Assert.Equal(expected, ReportSentence.Latency(microseconds));
+
+    [Fact]
+    public void The_open_model_speaks_of_new_users_per_second_and_of_those_not_served()
+    {
+        AnalysisWindow Open(int index, double arrivals, int rps, long p95Ms) => W(index, 200, rps, p95Ms) with { ArrivalsPerSecond = arrivals };
+        var analysis = Analysis([Open(0, 7.5, 15, 120), Open(1, 60, 80, 1900), Open(2, 60, 80, 4000)], Slo) with { Arrivals = new ArrivalStats(1_200, 900) };
+
+        var sentence = ReportSentence.Build(analysis, "Shop", Slo);
+
+        Assert.StartsWith("Shop handled up to ~7.5 new users/s (~15 req/s) with", sentence, StringComparison.Ordinal);
+        Assert.Contains("Above that, at ~60 new users/s, p95 rose to 1.9 s", sentence, StringComparison.Ordinal);
+        Assert.EndsWith("Only 900 of the 1,200 planned users were served; the others were still waiting at the end.", sentence, StringComparison.Ordinal);
+        Assert.DoesNotContain("virtual users", sentence, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Users_still_on_their_way_at_the_end_are_not_worth_a_sentence() =>
+        Assert.DoesNotContain(
+            "planned users",
+            ReportSentence.Build(Analysis([W(0, 60, 120, 120), W(1, 60, 120, 120)], Slo) with { Arrivals = new ArrivalStats(1_200, 1_150) }, "Shop", Slo),
+            StringComparison.Ordinal);
 }
