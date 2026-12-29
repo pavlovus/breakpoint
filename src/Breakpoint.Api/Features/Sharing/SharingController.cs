@@ -30,15 +30,9 @@ public sealed class SharingController(AppDbContext db, RunReports reports, TimeP
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ShareLinkCreatedResponse>> Create(Guid id, CancellationToken cancellationToken)
     {
-        var status = await db.Runs.Where(r => r.Id == id).Select(r => (RunStatus?)r.Status).SingleOrDefaultAsync(cancellationToken);
-        if (status is null)
+        if (!await db.Runs.AnyAsync(r => r.Id == id, cancellationToken))
         {
             return NotFound();
-        }
-
-        if (!RunStateMachine.IsTerminal(status.Value))
-        {
-            return Problem(statusCode: StatusCodes.Status409Conflict, title: "Only an ended run can be shared: its report doesn't exist yet.");
         }
 
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -104,7 +98,8 @@ public sealed class SharingController(AppDbContext db, RunReports reports, TimeP
 
     /// <summary>
     /// The public, read-only view (US-8). Unknown, malformed and revoked tokens get the same 404. The answer is an
-    /// allow-list: nothing from the scenario but its name and thresholds, no error text, no ids but the run's.
+    /// allow-list: nothing from the scenario but its name and thresholds, no error text, no ids but the run's. While the
+    /// run is active there is no report yet; the page asks again every few seconds (ADR-058).
     /// </summary>
     [HttpGet("api/shared/{token}")]
     [AllowAnonymous]
@@ -128,12 +123,12 @@ public sealed class SharingController(AppDbContext db, RunReports reports, TimeP
         var run = runId is { } found
             ? await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter]).SingleOrDefaultAsync(r => r.Id == found, cancellationToken)
             : null;
-        if (run is null || !RunStateMachine.IsTerminal(run.Status))
+        if (run is null)
         {
             return NotFound();
         }
 
-        var report = await reports.GetAsync(run, cancellationToken);
+        var report = RunStateMachine.IsTerminal(run.Status) ? await reports.GetAsync(run, cancellationToken) : null;
         var series = await RunsController.LoadSeriesAsync(db.RunSeconds.IgnoreQueryFilters([AppDbContext.OwnerFilter]), run.Id, RunSecond.AllSteps, cancellationToken);
         var thresholds = JsonSerializer.Deserialize<ScenarioDefinition>(run.ScenarioSnapshot, ScenariosController.DefinitionJson)!.Thresholds;
         return new SharedRunResponse(
@@ -171,5 +166,5 @@ public sealed record SharedRunResponse(
     int PeakVirtualUsers,
     int? PeakArrivalsPerSecond,
     ScenarioThresholds? Thresholds,
-    RunReport Report,
+    RunReport? Report,
     IReadOnlyList<RunPoint> Series);

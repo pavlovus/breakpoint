@@ -11,11 +11,11 @@ internal static class SharingServiceCollectionExtensions
     public static IServiceCollection AddSharing(this IServiceCollection services)
     {
         services.Configure<RateLimiterOptions>(limiter =>
-            // A viewer loads one report per visit; this is far above that and far below guessing anything
-            // (the token space is 2^256 anyway, so the limit protects the database, not the tokens).
+            // A viewer of a live run asks 12 times a minute, and an office shares one address: room for ten of them.
+            // The limit protects the database, not the tokens (their space is 2^256).
             limiter.AddPolicy(SharedRateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         return services;
     }
 }
