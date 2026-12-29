@@ -43,6 +43,23 @@ public sealed record ScenarioStep
     public int? ExpectedStatus { get; init; }
 
     public int ThinkTimeMs { get; init; }
+
+    /// <summary>Values taken from the response, for <c>{{name}}</c> in later steps (F-16, ADR-050).</summary>
+    public IReadOnlyList<StepExtraction> Extract { get; init; } = [];
+}
+
+/// <summary>
+/// One value a step takes from its response. <see cref="Expression"/> is a JSON path like <c>data.items[0].id</c>, or
+/// a header name.
+/// </summary>
+public sealed record StepExtraction(string Name, ExtractionSource Source, string Expression);
+
+/// <summary>By name everywhere, also in the stored JSON, whose serializer has no enum converter.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ExtractionSource>))]
+public enum ExtractionSource
+{
+    JsonBody,
+    Header,
 }
 
 /// <summary>

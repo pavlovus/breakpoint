@@ -19,6 +19,8 @@ public static partial class ScenarioValidator
     public const int MaxPathLength = 2000;
     public const int MaxThinkTimeMs = 10_000;
     public const int MaxRequestTimeoutSeconds = 30;
+    public const int MaxExtractions = 5;
+    public const int MaxPlaceholders = 20;
 
     public static readonly IReadOnlySet<string> Methods = new HashSet<string>(StringComparer.Ordinal) { "GET", "POST", "PUT", "PATCH", "DELETE" };
 
@@ -83,6 +85,7 @@ public static partial class ScenarioValidator
             return;
         }
 
+        var known = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < steps.Count; i++)
         {
             var key = $"steps[{i}]";
@@ -124,6 +127,88 @@ public static partial class ScenarioValidator
             {
                 add($"{key}.thinkTimeMs", $"Think time must be between 0 and {MaxThinkTimeMs} ms.");
             }
+
+            ValidatePlaceholders(step, key, known, add);
+            ValidateExtractions(step.Extract, key, known, add);
+        }
+    }
+
+    /// <summary>
+    /// Every <c>{{name}}</c> must come from an earlier step (<paramref name="known"/>): the step's own values do not
+    /// exist yet when it is sent.
+    /// </summary>
+    private static void ValidatePlaceholders(ScenarioStep step, string key, HashSet<string> known, Action<string, string> add)
+    {
+        var count = 0;
+        void Check(string field, string? text, bool quote)
+        {
+            foreach (var name in ValueTemplate.Parse(text).Variables)
+            {
+                count++;
+                if (!known.Contains(name))
+                {
+                    // A header may be secret, so its message does not repeat any of it.
+                    add($"{key}.{field}", $"{(quote ? $"{{{{{name}}}}}" : "A {{value}} used here")} is not extracted by an earlier step.");
+                    return;
+                }
+            }
+        }
+
+        Check("path", step.Path, quote: true);
+        for (var h = 0; h < Math.Min(step.Headers?.Count ?? 0, MaxHeaders); h++)
+        {
+            Check($"headers[{h}].value", step.Headers![h]?.Value, quote: false);
+        }
+
+        Check("body", step.Body, quote: true);
+        if (count > MaxPlaceholders)
+        {
+            add($"{key}.path", $"A step can use at most {MaxPlaceholders} extracted values.");
+        }
+    }
+
+    private static void ValidateExtractions(IReadOnlyList<StepExtraction>? extractions, string stepKey, HashSet<string> known, Action<string, string> add)
+    {
+        if (extractions is null)
+        {
+            return;
+        }
+
+        if (extractions.Count > MaxExtractions)
+        {
+            add($"{stepKey}.extract", $"A step can extract at most {MaxExtractions} values.");
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var e = 0; e < extractions.Count; e++)
+        {
+            var key = $"{stepKey}.extract[{e}]";
+            var extraction = extractions[e];
+            if (extraction is null || !ValueTemplate.IsVariableName(extraction.Name))
+            {
+                add($"{key}.name", "Name must start with a letter or _ and use only letters, digits and _ (max 50).");
+                continue;
+            }
+
+            if (!seen.Add(extraction.Name))
+            {
+                add($"{key}.name", $"{extraction.Name} is extracted twice in this step.");
+            }
+
+            known.Add(extraction.Name);
+            switch (extraction.Source)
+            {
+                case ExtractionSource.JsonBody when !JsonValuePath.TryParse(extraction.Expression, out _):
+                    add($"{key}.expression", "Enter a JSON path like data.items[0].id.");
+                    break;
+                case ExtractionSource.Header when string.IsNullOrEmpty(extraction.Expression) || extraction.Expression.Length > 100 || !HeaderName().IsMatch(extraction.Expression):
+                    add($"{key}.expression", "Enter the name of a response header.");
+                    break;
+                case not (ExtractionSource.JsonBody or ExtractionSource.Header):
+                    add($"{key}.source", "Source must be JsonBody or Header.");
+                    break;
+            }
         }
     }
 
@@ -139,6 +224,9 @@ public static partial class ScenarioValidator
         {
             return $"Path must be at most {MaxPathLength} characters.";
         }
+
+        // A placeholder stands for a percent-encoded value: check the path as it will look once it is filled in.
+        path = ValueTemplate.Parse(path).Render(_ => "x");
 
         // "//evil.example" is a scheme-relative URL; some parsers treat "\" like "/".
         if (path.StartsWith("//", StringComparison.Ordinal) || path.Contains('\\', StringComparison.Ordinal))
@@ -257,6 +345,6 @@ public static partial class ScenarioValidator
     private static IReadOnlyDictionary<string, string[]> Freeze(Dictionary<string, List<string>> errors) =>
         errors.ToDictionary(e => e.Key, e => e.Value.ToArray());
 
-    [GeneratedRegex(@"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")]
+    [GeneratedRegex(@"\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z")]
     private static partial Regex HeaderName();
 }
