@@ -190,7 +190,8 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 | `tests` | xUnit tests (integration tests run against SQL Server in Docker) |
 | `pipelines` | Azure DevOps YAML pipeline |
 | `deploy/vm` | Agent VM: bootstrap, systemd units, sysctl, egress guard, deploy/rollback |
-| `scripts` | `perf-gate.sh` (CI gate), `publish-agent.sh`, `ops/create-alerts.sh` |
+| `scripts` | `perf-gate.sh` (CI gate), `publish-agent.sh`, `e2e.sh` (end-to-end test), `ops/` (alerts, infrastructure drift) |
+| `infra` | Bicep mirroring the Azure resources |
 | `docs` | Runbooks, KQL pack, load model, Slowshop bottlenecks |
 | `FULL_CONTEXT.md` | The specification and decision log (ADRs) the project is built from |
 
