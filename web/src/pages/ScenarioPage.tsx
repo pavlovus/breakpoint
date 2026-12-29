@@ -53,11 +53,16 @@ function ScenarioEditor({ id }: { id: string }) {
     update.mutate(
       { name: form.name.trim(), targetId: form.targetId, definition: toDefinition(form), version: data.version },
       {
-        onSuccess: () => {
-          // The answer has no secret values, and keepDirtyValues would leave the typed ones in the form.
+        onSuccess: (saved) => {
+          // The answer has ids instead of secret values, and keepDirtyValues would leave the typed value, and for a
+          // header added since the last save also the missing id, in the form.
           form.definition.steps.forEach((step, i) =>
             step.headers.forEach((header, h) => {
-              if (header.isSecret) resetField(`definition.steps.${i}.headers.${h}.value`, { defaultValue: '' })
+              if (!header.isSecret) return
+              const path = `definition.steps.${i}.headers.${h}` as const
+              resetField(`${path}.value`, { defaultValue: '' })
+              // Not an input, so resetField would skip it.
+              setValue(`${path}.secretId`, saved.definition.steps[i]?.headers[h]?.secretId ?? null)
             }),
           )
         },

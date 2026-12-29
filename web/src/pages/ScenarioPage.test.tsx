@@ -140,6 +140,33 @@ describe('ScenarioPage', () => {
       expect(sent[1]).toEqual({ headers: [{ name: 'Authorization', value: '', isSecret: true, secretId: 'id-2' }] })
     })
 
+    it('knows a header added just now is stored once it is saved, so the next save keeps it', async () => {
+      const sent: { headers: unknown }[] = []
+      stubFetch({
+        '/api/auth/me': { status: 200, body: { id: 'u', email: 'u@x.y', displayName: 'U', roles: ['User'] } },
+        'GET /api/scenarios/s1': { status: 200, body: scenario },
+        '/api/projects/p1/targets': { status: 200, body: [target] },
+        'PUT /api/scenarios/s1': (init) => {
+          sent.push({ headers: (JSON.parse(String(init?.body)) as Scenario).definition.steps[0]!.headers })
+          return { status: 200, body: { ...withHeader('id-1'), version: 4 } }
+        },
+      })
+      renderEditor()
+
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Header' }))[0]!)
+      fireEvent.input(await screen.findByLabelText('Step 1 header 1 name'), { target: { value: 'Authorization' } })
+      fireEvent.click(screen.getByLabelText('Step 1 header 1 is secret'))
+      fireEvent.input(await valueInput(), { target: { value: 'Bearer typed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(async () => expect((await valueInput()).placeholder).toMatch(/^Saved/))
+      expect((await valueInput()).value).toBe('')
+      fireEvent.input(screen.getByLabelText('Scenario name'), { target: { value: 'Renamed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(sent).toHaveLength(2))
+      expect(sent[1]).toEqual({ headers: [{ name: 'Authorization', value: '', isSecret: true, secretId: 'id-1' }] })
+    })
+
     it('starts over with an empty, readable value when "Secret" is unticked', async () => {
       const sent: { headers: unknown }[] = []
       stubSecrets(sent)
