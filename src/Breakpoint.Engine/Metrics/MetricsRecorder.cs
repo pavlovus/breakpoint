@@ -20,6 +20,9 @@ public enum RequestOutcome
     /// <summary>Expected status, but the body was cut at the read cap.</summary>
     BodyTooLarge,
 
+    /// <summary>Expected status, but a value the step extracts for later steps is missing or unusable (F-16).</summary>
+    ExtractionError,
+
     /// <summary>Stopped by the run itself (ramp-down, cancel). Excluded from all statistics.</summary>
     Cancelled,
 }
@@ -150,6 +153,7 @@ public sealed class MetricsRecorder
         private int _timeouts;
         private int _connectionErrors;
         private int _bodyTooLarge;
+        private int _extractionErrors;
 
         public void Record(RequestOutcome outcome, int statusCode, long latencyMicroseconds)
         {
@@ -169,6 +173,9 @@ public sealed class MetricsRecorder
                     break;
                 case RequestOutcome.BodyTooLarge:
                     Interlocked.Increment(ref _bodyTooLarge);
+                    break;
+                case RequestOutcome.ExtractionError:
+                    Interlocked.Increment(ref _extractionErrors);
                     break;
                 default:
                     return;
@@ -212,6 +219,7 @@ public sealed class MetricsRecorder
                 Timeouts = _timeouts,
                 ConnectionErrors = _connectionErrors,
                 BodyTooLarge = _bodyTooLarge,
+                ExtractionErrors = _extractionErrors,
                 StatusCodes = codes,
                 Histogram = _histogram.Encode(),
             };
@@ -227,6 +235,7 @@ public sealed class MetricsRecorder
             _timeouts = 0;
             _connectionErrors = 0;
             _bodyTooLarge = 0;
+            _extractionErrors = 0;
         }
     }
 }

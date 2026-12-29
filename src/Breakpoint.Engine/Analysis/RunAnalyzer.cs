@@ -25,6 +25,11 @@ public sealed record SecondSample
 
     public int BodyTooLarge { get; init; }
 
+    public int ExtractionErrors { get; init; }
+
+    /// <summary>The one definition of an error, for totals and windows alike.</summary>
+    public int Errors => HttpErrors + Timeouts + ConnectionErrors + ExtractionErrors;
+
     public IReadOnlyDictionary<int, int> StatusCodes { get; init; } = new Dictionary<int, int>();
 
     public ReadOnlyMemory<byte> Histogram { get; init; }
@@ -42,6 +47,9 @@ public enum ErrorKind
     HttpError,
     Timeout,
     ConnectionError,
+
+    /// <summary>The expected status, but without a value a later step needs (F-16).</summary>
+    ExtractionError,
 }
 
 public enum ThresholdMetric
@@ -52,7 +60,7 @@ public enum ThresholdMetric
 }
 
 /// <summary>
-/// Totals of the whole run or of one step. Errors = HTTP errors + timeouts + connection errors; a body that hit
+/// Totals of the whole run or of one step. Errors = HTTP errors + timeouts + connection errors + extraction errors; a body that hit
 /// the read cap is a success with a flag. Latencies in µs; <c>Seconds</c> = seconds with data.
 /// </summary>
 public sealed record RunStats(
@@ -62,6 +70,7 @@ public sealed record RunStats(
     long Timeouts,
     long ConnectionErrors,
     long BodyTooLarge,
+    long ExtractionErrors,
     int Seconds,
     int MaxRequestsPerSecond,
     int PeakVirtualUsers,
@@ -72,7 +81,7 @@ public sealed record RunStats(
     long MaxUs,
     IReadOnlyDictionary<int, long> StatusCodes)
 {
-    public long Errors => HttpErrors + Timeouts + ConnectionErrors;
+    public long Errors => HttpErrors + Timeouts + ConnectionErrors + ExtractionErrors;
 
     public double ErrorRatePercent => Requests == 0 ? 0 : 100.0 * Errors / Requests;
 
@@ -179,6 +188,7 @@ public static class RunAnalyzer
     {
         ErrorKind.Timeout => "timeouts",
         ErrorKind.ConnectionError => "connection errors",
+        ErrorKind.ExtractionError => "responses without an expected value",
         _ when statusCode is null or 0 => "an unusual HTTP status",
         _ => $"HTTP {statusCode}",
     };
@@ -193,6 +203,11 @@ public static class RunAnalyzer
         if (row.ConnectionErrors > 0)
         {
             yield return (ErrorKind.ConnectionError, null, row.ConnectionErrors);
+        }
+
+        if (row.ExtractionErrors > 0)
+        {
+            yield return (ErrorKind.ExtractionError, null, row.ExtractionErrors);
         }
 
         if (row.HttpErrors > 0)
@@ -232,7 +247,7 @@ public static class RunAnalyzer
     {
         private readonly LatencyHistogram _histogram = new();
         private readonly SortedDictionary<int, long> _statusCodes = [];
-        private long _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge;
+        private long _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _extractionErrors;
         private int _seconds, _maxRequestsPerSecond, _peakVirtualUsers;
 
         public void AddCounts(SecondSample row)
@@ -243,6 +258,7 @@ public static class RunAnalyzer
             _timeouts += row.Timeouts;
             _connectionErrors += row.ConnectionErrors;
             _bodyTooLarge += row.BodyTooLarge;
+            _extractionErrors += row.ExtractionErrors;
             foreach (var (code, count) in row.StatusCodes)
             {
                 _statusCodes[code] = _statusCodes.GetValueOrDefault(code) + count;
@@ -259,7 +275,7 @@ public static class RunAnalyzer
         }
 
         public RunStats ToStats() => new(
-            _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _seconds, _maxRequestsPerSecond, _peakVirtualUsers,
+            _requests, _successes, _httpErrors, _timeouts, _connectionErrors, _bodyTooLarge, _extractionErrors, _seconds, _maxRequestsPerSecond, _peakVirtualUsers,
             _histogram.ValueAtPercentile(50), _histogram.ValueAtPercentile(90), _histogram.ValueAtPercentile(95), _histogram.ValueAtPercentile(99),
             _histogram.MaxValue, _statusCodes);
     }
@@ -279,7 +295,7 @@ public static class RunAnalyzer
         public void Add(SecondSample row, int? expectedStatus)
         {
             _requests += row.Requests;
-            _errorCount += row.HttpErrors + row.Timeouts + row.ConnectionErrors;
+            _errorCount += row.Errors;
             _histogram.AddEncoded(row.Histogram.Span);
             foreach (var (kind, code, count) in Errors(row, expectedStatus))
             {

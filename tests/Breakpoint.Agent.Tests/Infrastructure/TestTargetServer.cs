@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -16,7 +17,8 @@ namespace Breakpoint.Agent.Tests.Infrastructure;
 /// A real Kestrel server on 127.0.0.1 with controllable latency and answers (§18). Tests never send traffic
 /// beyond this machine. Routes:
 /// <c>/delay/{ms}</c> answers 200 after the delay, <c>/status/{code}</c>, <c>/redirect</c> → 302 to
-/// <c>/landing</c>, <c>/big/{bytes}</c> sends a body of that size, anything else 200 "ok".
+/// <c>/landing</c>, <c>/big/{bytes}</c> sends a body of that size,
+/// <c>/echo</c> answers with the request body as JSON, <c>/ticket</c> with a new number every time, anything else 200 "ok".
 /// </summary>
 public sealed class TestTargetServer : IAsyncDisposable
 {
@@ -26,6 +28,13 @@ public sealed class TestTargetServer : IAsyncDisposable
 
     /// <summary>Arrival timestamps (<see cref="Stopwatch.GetTimestamp"/>) of every request.</summary>
     public ConcurrentQueue<(long Timestamp, string Path)> Requests { get; } = new();
+
+    /// <summary>What each request looked like on the wire (raw target, headers, body).</summary>
+    public ConcurrentQueue<ReceivedRequest> Details { get; } = new();
+
+    public sealed record ReceivedRequest(string RawTarget, IReadOnlyDictionary<string, string> Headers, string Body);
+
+    private int _tickets;
 
     public Uri Origin { get; private set; } = null!;
 
@@ -39,6 +48,8 @@ public sealed class TestTargetServer : IAsyncDisposable
         {
             kestrel.Listen(IPAddress.Loopback, 0);
             kestrel.Limits.MaxConcurrentConnections = null;
+            kestrel.Limits.MaxRequestLineSize = 64 * 1024;
+            kestrel.RequestHeaderEncodingSelector = _ => Encoding.UTF8;
         });
         var app = builder.Build();
         var server = new TestTargetServer(app);
@@ -53,6 +64,12 @@ public sealed class TestTargetServer : IAsyncDisposable
     {
         var path = context.Request.Path.Value ?? "/";
         Requests.Enqueue((Stopwatch.GetTimestamp(), path));
+        using var reader = new StreamReader(context.Request.Body);
+        var body = await reader.ReadToEndAsync(context.RequestAborted);
+        Details.Enqueue(new ReceivedRequest(
+            context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget,
+            context.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase),
+            body));
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         switch (segments)
@@ -63,6 +80,13 @@ public sealed class TestTargetServer : IAsyncDisposable
                 break;
             case ["status", var code]:
                 context.Response.StatusCode = int.Parse(code, System.Globalization.CultureInfo.InvariantCulture);
+                break;
+            case ["echo"]:
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsync(body, context.RequestAborted);
+                break;
+            case ["ticket"]:
+                await context.Response.WriteAsync($$"""{"ticket":{{Interlocked.Increment(ref _tickets)}}}""", context.RequestAborted);
                 break;
             case ["redirect"]:
                 context.Response.Redirect("/landing");

@@ -13,7 +13,7 @@ public sealed class ReportSentenceTests
 
     private static RunAnalysis Analysis(IReadOnlyList<AnalysisWindow> windows, ScenarioThresholds? thresholds, long requests = 1000, int rateCap = 1000)
     {
-        var overall = new RunStats(requests, requests, 0, 0, 0, 0, 60, 300, 200, 100_000, 200_000, 250_000, 400_000, 900_000, new Dictionary<int, long>());
+        var overall = new RunStats(requests, requests, 0, 0, 0, 0, 0, 60, 300, 200, 100_000, 200_000, 250_000, 400_000, 900_000, new Dictionary<int, long>());
         return new RunAnalysis(overall, [], [], [], CapacityAnalyzer.Analyze(windows, thresholds, rateCap));
     }
 

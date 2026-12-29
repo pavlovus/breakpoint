@@ -216,4 +216,23 @@ public sealed class RunAnalyzerTests
 
         Assert.Equal(20, overall.Requests);
     }
+
+    [Fact]
+    public void Responses_without_an_expected_value_count_as_errors_everywhere()
+    {
+        var rows = Enumerable.Range(0, 20).Select(second =>
+        {
+            var row = Row(second, 0, ok: 10);
+            return second < 10 ? row : row with { Successes = 4, ExtractionErrors = 6 };
+        });
+
+        var analysis = RunAnalyzer.Analyze(Scenario(new ScenarioThresholds { MaxErrorRatePercent = 1 }), rows, 300);
+
+        Assert.Equal((60, 60, 30.0), (analysis.Overall.ExtractionErrors, analysis.Overall.Errors, analysis.Overall.ErrorRatePercent));
+        var error = Assert.Single(analysis.Errors);
+        Assert.Equal((ErrorKind.ExtractionError, 60, 10), (error.Kind, error.Count, error.FirstSecond));
+        Assert.False(analysis.ThresholdsMet);
+        var window = analysis.Capacity.Windows[1];
+        Assert.Equal((60, "responses without an expected value"), (window.Errors, window.TopError));
+    }
 }

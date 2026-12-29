@@ -34,6 +34,21 @@ public sealed class MetricsRecorderTests
     }
 
     [Fact]
+    public void A_missing_value_is_counted_with_its_status_and_latency_and_cleared_after_the_second()
+    {
+        var recorder = new MetricsRecorder(1);
+        recorder.Record(0, RequestOutcome.ExtractionError, 200, 4_000);
+
+        var row = recorder.Flush(0, 1)[0];
+
+        Assert.Equal((1, 0, 1), (row.Requests, row.Successes, row.ExtractionErrors));
+        Assert.Equal(1, row.StatusCodes[200]);
+        Assert.Equal(1, LatencyHistogram.Decode(row.Histogram).TotalCount);
+        recorder.Flush(1, 1);
+        Assert.Equal(0, recorder.Flush(2, 1)[0].ExtractionErrors);
+    }
+
+    [Fact]
     public void Flushing_starts_a_clean_second()
     {
         var recorder = new MetricsRecorder(1);

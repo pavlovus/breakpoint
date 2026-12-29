@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text;
 using Breakpoint.Contracts;
 using Breakpoint.Contracts.Agents;
 using Breakpoint.Contracts.Scenarios;
@@ -67,6 +68,8 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
         handler.PooledConnectionLifetime = PooledConnectionLifetime;
         handler.AutomaticDecompression = DecompressionMethods.All;
         handler.EnableMultipleHttp2Connections = true;
+        // The default refuses anything but ASCII, which would look like a connection error of the target.
+        handler.RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8;
         handler.ResponseDrainTimeout = TimeSpan.FromMilliseconds(100);
         using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

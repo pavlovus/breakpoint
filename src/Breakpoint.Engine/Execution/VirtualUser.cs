@@ -15,6 +15,12 @@ internal sealed class VirtualUser
     /// <summary>Hard stop: run end, cancel, kill switch, or the 5 s after a graceful stop.</summary>
     private readonly CancellationTokenSource _hard;
     private readonly byte[] _buffer = new byte[16 * 1024];
+
+    /// <summary>Extracted by the steps of the current iteration (F-16).</summary>
+    private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+
+    /// <summary>The body of a step that extracts from it; created when the first such step runs, then reused.</summary>
+    private MemoryStream? _body;
     private CancellationTokenSource _request;
     private volatile bool _stopRequested;
 
@@ -51,6 +57,7 @@ internal sealed class VirtualUser
         {
             while (!_stopRequested && !_hard.IsCancellationRequested)
             {
+                _values.Clear();
                 for (var i = 0; i < _run.Steps.Length; i++)
                 {
                     var step = _run.Steps[i];
@@ -67,6 +74,12 @@ internal sealed class VirtualUser
                     if (step.ThinkTime > TimeSpan.Zero)
                     {
                         await Task.Delay(step.ThinkTime, _run.Time, _hard.Token).ConfigureAwait(false);
+                    }
+
+                    // Later steps may need the values this one did not deliver: start over instead of sending them.
+                    if (step.Values is not null && outcome is not (RequestOutcome.Success or RequestOutcome.BodyTooLarge))
+                    {
+                        break;
                     }
                 }
             }
@@ -99,7 +112,7 @@ internal sealed class VirtualUser
 
         _request.CancelAfter(_run.RequestTimeout);
         var token = _request.Token;
-        using var request = step.CreateRequest();
+        using var request = step.CreateRequest(_values);
         var status = 0;
 
         // FR-06 AC3: from just before SendAsync until the body has been read completely.
@@ -108,10 +121,13 @@ internal sealed class VirtualUser
         {
             using var response = await _run.Invoker.SendAsync(request, token).ConfigureAwait(false);
             status = (int)response.StatusCode;
-            var tooLarge = await DrainAsync(response, token).ConfigureAwait(false);
+            var keep = step.Values is { NeedsBody: true } && step.IsExpected(status) ? _body ??= new MemoryStream() : null;
+            var tooLarge = await ReadBodyAsync(response, keep, token).ConfigureAwait(false);
             var latency = LoadRunner.RunContext.Microseconds(started, Stopwatch.GetTimestamp());
 
+            // Reading the values is the agent's work, not the target's: after the latency was taken.
             var outcome = !step.IsExpected(status) ? RequestOutcome.HttpError
+                : step.Values is not null && !ReadValues(step.Values, response, keep) ? RequestOutcome.ExtractionError
                 : tooLarge ? RequestOutcome.BodyTooLarge
                 : RequestOutcome.Success;
             return (outcome, status, latency);
@@ -139,9 +155,16 @@ internal sealed class VirtualUser
         }
     }
 
-    /// <summary>Reads and discards the body; true when it is larger than the cap (reading stops there).</summary>
-    private async Task<bool> DrainAsync(HttpResponseMessage response, CancellationToken token)
+    private bool ReadValues(ResponseValues values, HttpResponseMessage response, MemoryStream? body) =>
+        values.TryRead(response, body is null ? default : body.GetBuffer().AsMemory(0, (int)body.Length), _values);
+
+    /// <summary>
+    /// Reads the body and discards it, or copies it to <paramref name="keep"/>; true when it is larger than the cap
+    /// (reading stops there).
+    /// </summary>
+    private async Task<bool> ReadBodyAsync(HttpResponseMessage response, MemoryStream? keep, CancellationToken token)
     {
+        keep?.SetLength(0);
         var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))
         {
@@ -154,6 +177,7 @@ internal sealed class VirtualUser
                     return false;
                 }
 
+                keep?.Write(_buffer, 0, read);
                 total += read;
                 if (total > LoadRunner.MaxBodyBytes)
                 {
