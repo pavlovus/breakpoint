@@ -125,12 +125,12 @@ public sealed class ComparisonController(AppDbContext db, RunReports reports, Ti
         new(stats.P50Ms, stats.P95Ms, stats.P99Ms, stats.AverageRequestsPerSecond, stats.ErrorRatePercent);
 
     private static ComparedRun Describe(Run run, RunReportContent summary) => new(
-        run.Id, run.ScenarioName, run.Label, run.QueuedAt, run.Status, run.Verdict, run.IsBaseline, run.PeakVirtualUsers, summary.Overall.Requests, summary.Sentence);
+        run.Id, run.ScenarioName, run.Label, run.QueuedAt, run.Status, run.Verdict, run.IsBaseline, run.PeakVirtualUsers, run.PeakArrivalsPerSecond, summary.Overall.Requests, summary.Sentence);
 }
 
 public sealed record ComparedRun(
     Guid Id, string ScenarioName, string? Label, DateTimeOffset QueuedAt, RunStatus Status, RunVerdict? Verdict, bool IsBaseline,
-    int PeakVirtualUsers, long Requests, string Sentence);
+    int PeakVirtualUsers, int? PeakArrivalsPerSecond, long Requests, string Sentence);
 
 /// <summary>Latencies in ms, throughput in req/s, error rate in % (§8.1); change in % of the baseline value.</summary>
 public sealed record RunComparisonResponse(

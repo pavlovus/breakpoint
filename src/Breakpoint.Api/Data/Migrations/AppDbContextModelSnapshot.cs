@@ -308,6 +308,9 @@ namespace Breakpoint.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("LastMetricsAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<int?>("PeakArrivalsPerSecond")
+                        .HasColumnType("int");
+
                     b.Property<int>("PeakVirtualUsers")
                         .HasColumnType("int");
 

@@ -146,7 +146,9 @@ public sealed record RunReportContent(
     IReadOnlyList<ReportWindow> Windows,
     ReportWindow? CapacityPoint,
     ReportWindow? FirstBreach,
-    ReportSaturation? Saturation)
+    ReportSaturation? Saturation,
+    LoadModel LoadModel = LoadModel.Closed,
+    ReportArrivals? Arrivals = null)
 {
     public static RunReportContent From(RunAnalysis analysis, string sentence, bool hasThresholds)
     {
@@ -163,8 +165,10 @@ public sealed record RunReportContent(
             capacity.CapacityPoint is { } point ? ReportWindow.From(point) : null,
             capacity.FirstBreach is { } breach ? ReportWindow.From(breach) : null,
             capacity.Saturation is { } s
-                ? new ReportSaturation(Math.Round(s.PlateauRequestsPerSecond, 1), Math.Round(s.FromVirtualUsers, 1), Math.Round(s.ToVirtualUsers, 1), s.FromSecond, s.AtRateCap, s.RateCap)
-                : null);
+                ? new ReportSaturation(Math.Round(s.PlateauRequestsPerSecond, 1), Math.Round(s.FromLoad, 1), Math.Round(s.ToLoad, 1), s.FromSecond, s.AtRateCap, s.RateCap)
+                : null,
+            analysis.Arrivals is null ? LoadModel.Closed : LoadModel.Open,
+            analysis.Arrivals is { } a ? new ReportArrivals(a.Planned, a.Served) : null);
     }
 }
 
@@ -208,16 +212,21 @@ public sealed record ReportCheck(ThresholdMetric Metric, double Limit, double Me
 
 public sealed record ReportWindow(
     int StartSecond, int Seconds, double AverageVirtualUsers, double RequestsPerSecond, double ErrorRatePercent, double P95Ms, double P99Ms,
-    string? TopError, bool? MeetsThresholds)
+    string? TopError, bool? MeetsThresholds, double? ArrivalsPerSecond = null)
 {
     public static ReportWindow From(AnalysisWindow w)
     {
         ArgumentNullException.ThrowIfNull(w);
         return new ReportWindow(
             w.StartSecond, w.Seconds, Math.Round(w.AverageVirtualUsers, 1), Math.Round(w.RequestsPerSecond, 1), Math.Round(w.ErrorRatePercent, 2),
-            RunsController.Milliseconds(w.P95Us), RunsController.Milliseconds(w.P99Us), w.TopError, w.MeetsThresholds);
+            RunsController.Milliseconds(w.P95Us), RunsController.Milliseconds(w.P99Us), w.TopError, w.MeetsThresholds,
+            w.ArrivalsPerSecond is { } arrivals ? Math.Round(arrivals, 1) : null);
     }
 }
 
+/// <summary>Open model: planned users and those served (<see cref="ArrivalStats"/>).</summary>
+public sealed record ReportArrivals(long Planned, long Served);
+
+/// <summary>In the open model "virtual users" here are new users per second; the names stay, stored summaries use them.</summary>
 public sealed record ReportSaturation(
     double PlateauRequestsPerSecond, double FromVirtualUsers, double ToVirtualUsers, int FromSecond, bool AtRateCap, int RateCap);

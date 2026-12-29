@@ -54,7 +54,11 @@ public sealed class Run
 
     public required int PlannedDurationSeconds { get; init; }
 
+    /// <summary>0 in the open model, which plans arrivals instead.</summary>
     public required int PeakVirtualUsers { get; init; }
+
+    /// <summary>Open model only (ADR-051).</summary>
+    public int? PeakArrivalsPerSecond { get; init; }
 
     public RunFailureReason? FailureReason { get; set; }
 

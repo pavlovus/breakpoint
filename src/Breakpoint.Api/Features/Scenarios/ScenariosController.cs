@@ -193,6 +193,7 @@ public sealed class ScenariosController(AppDbContext db, ScenarioSecrets secrets
             scenario.UpdatedAt,
             definition.TotalDurationSeconds,
             definition.PeakVirtualUsers,
+            definition.PeakArrivalsPerSecond,
             definition);
     }
 }
@@ -215,4 +216,5 @@ public sealed record ScenarioResponse(
     DateTimeOffset UpdatedAt,
     int TotalDurationSeconds,
     int PeakVirtualUsers,
+    int? PeakArrivalsPerSecond,
     ScenarioDefinition Definition);

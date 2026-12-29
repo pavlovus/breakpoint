@@ -147,6 +147,7 @@ public sealed class SharingController(AppDbContext db, RunReports reports, TimeP
             run.EndedAt,
             run.PlannedDurationSeconds,
             run.PeakVirtualUsers,
+            run.PeakArrivalsPerSecond,
             thresholds,
             report,
             series);
@@ -168,6 +169,7 @@ public sealed record SharedRunResponse(
     DateTimeOffset? EndedAt,
     int PlannedDurationSeconds,
     int PeakVirtualUsers,
+    int? PeakArrivalsPerSecond,
     ScenarioThresholds? Thresholds,
     RunReport Report,
     IReadOnlyList<RunPoint> Series);
