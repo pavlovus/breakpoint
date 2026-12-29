@@ -106,7 +106,7 @@ In a real setup the gate would run against staging before production. Here, Slow
 
 ## Infrastructure and the Linux agent
 
-- Resources are created with the Azure CLI (Bicep mirroring them is on the roadmap).
+- Resources were created with the Azure CLI; [`infra/`](infra/main.bicep) mirrors them in Bicep, and `scripts/ops/infra-what-if.sh` shows any drift.
 - Managed identities everywhere: no SQL passwords and no secrets in app settings (Key Vault references).
 - The pipeline signs in through a workload-identity service connection scoped to the resource group.
 - The agent VM ([deploy/vm](deploy/vm), [runbook](docs/runbooks/vm-setup.md)):
@@ -165,7 +165,7 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
   - the agent VM is small (1 GB RAM) and off at night.
 - **Infrastructure:**
   - one environment, with no staging;
-  - resources were created by CLI before Bicep;
+  - Bicep mirrors the resources, but nothing is deployed from it yet;
   - the SQL firewall allows Azure services instead of using Private Endpoints.
 
 ## Roadmap
@@ -174,7 +174,6 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 - **Agents on demand:** started by the control plane.
 - **Server-side breakdown in the report:** the target's slowest dependencies.
 - **Scheduled runs with trend dashboards.**
-- **Bicep for all resources.**
 - **Deployment slots.**
 - **Importing scenarios** from OpenAPI or HAR.
 
