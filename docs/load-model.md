@@ -48,6 +48,14 @@ Which one to choose: the closed model answers "how many people can use it at onc
 - **Not counted at all:** requests cancelled at the end of a run.
 - **Errors:** HTTP errors (by status code), timeouts, connection errors and missing values (see below). An unexpected status counts as an error if the step names the status it expects; otherwise any 2xx or 3xx is a success. Redirects are never followed.
 
+## HTTP/1.1 and HTTP/2
+
+Requests go over HTTP/1.1 unless the scenario turns on HTTP/2.
+
+- **Over HTTP/1.1** each request in progress needs a connection of its own, so a run opens about one per virtual user, like separate visitors.
+- **Over HTTP/2** virtual users share connections: each carries many requests at once, up to the limit the target sets (often 100). A run opens far fewer connections, so it says less about the cost of new connections and TLS handshakes.
+- **No silent fallback:** if the target answers over HTTP/1.1 although HTTP/2 was asked for, the run stops and says so. HTTP/2 needs an `https` target.
+
 ## Values passed between steps
 
 A step can extract values from its response (a JSON path or a header) and later steps can use them as `{{name}}`, for example to log in and then send the token.
