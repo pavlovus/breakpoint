@@ -22,12 +22,13 @@ export function AppShell() {
       </a>
       {/* Sticky and translucent: the page scrolls under it, so where you are stays one glance away. */}
       <header className="sticky top-0 z-40 border-b border-rule/70 bg-paper/80 backdrop-blur-md backdrop-saturate-150">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+        <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-x-4 px-6 py-2">
           <Link to="/" viewTransition className="group flex items-center gap-2 rounded-md text-[15px] font-semibold tracking-tight font-stretch-semi-expanded">
             <BrandMark className="h-6 w-6 text-ink transition-transform duration-300 ease-out group-hover:-rotate-6 group-hover:scale-110" />
             Breakpoint
           </Link>
-          <div className="flex items-center gap-2 text-sm">
+          {/* Wraps under the brand on a phone: an admin's header has more in it than fits one row. */}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             {isAdmin(me.data) ? (
               <>
                 <KillSwitch />
@@ -50,7 +51,7 @@ export function AppShell() {
               onClick={() => logout.mutate(undefined, { onSuccess: () => navigate('/login', { replace: true }) })}
             >
               <SignOutIcon />
-              Sign out
+              <span className="sr-only sm:not-sr-only">Sign out</span>
             </Button>
           </div>
         </div>
