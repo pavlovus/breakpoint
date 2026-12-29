@@ -4,6 +4,7 @@ import { formatCount, formatMs, formatPercent } from '../components/format'
 import { CheckIcon, CrossIcon, DashIcon } from '../components/icons'
 import { table } from '../components/table'
 import { QueryState } from '../components/ui'
+import { formatMetric, inconclusiveReason, methodNote, metricLabel, verdictTitle } from './reportText'
 
 const verdictTone = {
   Passed: { text: 'text-pass', disc: 'bg-pass text-white', bar: 'bg-pass', icon: <CheckIcon width={20} height={20} strokeWidth={2.2} /> },
@@ -11,18 +12,10 @@ const verdictTone = {
   Inconclusive: { text: 'text-warn', disc: 'bg-warn text-white', bar: 'bg-warn', icon: <DashIcon width={20} height={20} strokeWidth={2.4} /> },
 } as const
 
-const verdictTitle = {
-  Passed: 'Passed: the thresholds held',
-  Failed: 'Failed: thresholds were breached',
-  Inconclusive: 'Inconclusive',
-} as const
-
 type ThresholdCheck = RunReport['summary']['checks'][number]
 
 // Literal class names, so Tailwind sees them: as many columns as there are thresholds.
 const checkColumns: Record<number, string> = { 1: 'sm:grid-cols-1', 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3' }
-
-const metricLabel = { P95LatencyMs: 'p95 latency', P99LatencyMs: 'p99 latency', ErrorRatePercent: 'Error rate' } as const
 
 /**
  * FR-08: the report of an ended run, shared by the owner's run page and the public shared view (F-15).
@@ -47,13 +40,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
             <h2 className={`text-[15px] font-semibold ${tone.text}`}>{verdictTitle[verdict]}</h2>
             <p className="mt-1.5 max-w-[60ch] text-[1.3rem] leading-snug font-medium tracking-[-0.01em] text-pretty text-ink sm:text-[1.45rem]">{summary.sentence}</p>
             {verdict === 'Inconclusive' ? (
-              <p className="mt-3 max-w-[70ch] text-sm text-ink-soft">
-                {report.agentSaturated
-                  ? 'The load agent ran out of CPU during the run, so these numbers are unreliable.'
-                  : status === 'Completed'
-                    ? 'No requests completed, so there is nothing to judge.'
-                    : 'Only a run that completes as planned gets a pass or fail; the numbers below cover what did run.'}
-              </p>
+              <p className="mt-3 max-w-[70ch] text-sm text-ink-soft">{inconclusiveReason(status, report.agentSaturated)}</p>
             ) : null}
           </div>
         </div>
@@ -81,13 +68,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
       <StepsTable report={report} />
       <ErrorsTable report={report} />
 
-      <p className="max-w-[95ch] text-xs leading-relaxed text-muted">
-        The capacity point is an estimate based on 10-second windows (two missed windows in a row count as a breach).
-        {summary.loadModel === 'Open'
-          ? 'Load model: new users arrive at a planned rate, whatever the target does (open model); when all virtual users were busy, latency includes the wait for a free one.'
-          : 'Load model: a fixed number of virtual users, each waiting for its answer before the next request (closed model); when the target slows down, they send less, so latency under a fixed arrival rate would be higher (coordinated omission).'}
-        {summary.overall.bodyTooLarge > 0 ? ` ${formatCount(summary.overall.bodyTooLarge)} responses were larger than 1 MB and were timed up to that size.` : ''}
-      </p>
+      <p className="max-w-[95ch] text-xs leading-relaxed text-muted">{methodNote(summary)}</p>
     </section>
   )
 }
@@ -97,7 +78,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
  * so "how close" is visible, not only "pass or fail".
  */
 function CheckItem({ check: c, index }: { check: ThresholdCheck; index: number }) {
-  const format = c.metric === 'ErrorRatePercent' ? formatPercent : formatMs
+  const format = (value: number) => formatMetric(c.metric, value)
   const scale = c.limit > 0 ? c.limit * 1.5 : 1
   const fill = Math.min(Math.max(c.measured / scale, 0), 1)
   const delay: CSSProperties = { animationDelay: `${350 + index * 120}ms` }
