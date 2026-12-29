@@ -617,7 +617,7 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 - If 1 GB RAM turns out too small for the agent: resize to `Standard_B2als_v2` (2 vCPU / 4 GB, $0.0389/h ≈ $28/month) — one command, VM restarts (ADR-028).
 - Log Analytics cap 0.1 GB/day; Slowshop telemetry sampling on during load tests (load tests generate a lot of request telemetry — set `SamplingRatio` explicitly, document it).
 - Budget alert $25/$50 in Cost Management once available (new subscriptions can take up to ~48 h).
-- Before ~2027-01-07: upgrade to pay-as-you-go (keep control plane + Slowshop, VM deallocated by default) **or** export screenshots/video and delete the resource group.
+- **Decided 2026-12-29 (ADR-049): no upgrade to pay-as-you-go now.** Before ~2027-01-07: finish the work, take screenshots, record a video, rebuild the README around them, write a LinkedIn post. The project is brought back when there is a need for it.
 
 ### 13.6 Provisioned state (REAL — created 2026-12-08/09 via Azure CLI in Cloud Shell + portal)
 
@@ -1039,6 +1039,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-048 | 2026-12-29 | Agent VM resized to `Standard_D2ls_v5` (2 vCPU, 4 GB, ≈ $0.091/h; replaces the size of ADR-028). `az vm start` fails with `AllocationFailed` when the region has no room for a size: check that before a demo or a deploy (`DeployAgent` starts the VM too) and resize with `az vm resize` if it lasts | wait for `Standard_B2ats_v2`; `Standard_B2als_v2` (also refused) | after two weeks deallocated, Sweden Central had no capacity for the Basv2 series, so no run could start; a deallocated VM reserves nothing. About 9× the hourly price of `B2ats_v2`, limited by the nightly shutdown; go back when capacity returns. Compare new runs with baselines from the old size with care |
 | ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
+| ADR-049 | 2026-12-29 | Let the Azure Free Trial end (~2027-01-07) without upgrading to pay-as-you-go. Until then: finish the work, take screenshots, record a video, make an impressive README with both, and write a LinkedIn post. Revive the project when needed | upgrade to pay-as-you-go now | no monthly cost while nobody uses the project; screenshots, video and the README show it without a live deployment. The live app stops when Azure disables the subscription |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |
 | ADR-016 | 2026-12-08 | DevOps → Azure via workload identity federation, scoped to the RG, not authorized for all pipelines | SP with secret; subscription scope | no secret; small blast radius; explicit pipeline authorization |
 | ADR-017 | 2026-12-08 | SQL firewall `AllowAzureServices` + Entra-only auth | Private Endpoint + VNet | cost/time; known compromise documented |
@@ -1070,7 +1071,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | Free SQL auto-pause → slow first requests | flaky smoke tests/demo | retries; warm-up before demo; no 24/7 pollers |
 | Telemetry volume during load tests | daily cap hit → no telemetry in the demo | sampling on Slowshop; no per-request agent telemetry; cap visible in runbook |
 | VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle; budget alert |
-| **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decide before: PAYG with VM deallocated, or export video/screenshots and delete RG |
+| **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decided (ADR-049): no PAYG; screenshots, video, README and a LinkedIn post before the deadline, revive when needed |
 | B1 Slowshop behaves differently day to day (noisy neighbours, cold starts) | inconsistent demo numbers | warm-up run before the demo; compare against baseline from the same day; mention variability honestly |
 | Scope too big for 5 days | half-finished demo | MUST list is the product; SHOULDs are optional; freeze Mon 18:00 |
 | Code generated faster than understood | weak interview answers | §0.2 review rules; learning notes; Tuesday read-through |
