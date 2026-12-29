@@ -47,10 +47,18 @@ builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.AddCi();
 builder.Services.AddSharing();
 builder.Services.Configure<SafetyLimits>(builder.Configuration.GetSection(SafetyLimits.Section));
+// This host only: subdomains of a shared domain (azurewebsites.net) are not ours to decide for.
+builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
 
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseSecurityHeaders();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+
 app.UseRequestDecompression();
 
 // A malformed or oversized request (e.g. a gzip body that inflates past the size limit) is the client's
