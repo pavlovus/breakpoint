@@ -9,6 +9,7 @@ import { errorMessage } from '../components/format'
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, PlayIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { Alert, BackLink, Button, Card, Field, FieldMessage, inputClass, pageTitleClass, QueryState, TargetStatusBadge, textLinkClass } from '../components/ui'
 import { METHODS, CAPS, maxArrivalsPerSecond, newExtraction, newHeader, newStage, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
+import { ScenarioTrend } from '../scenarios/ScenarioTrend'
 import { LoadProfileChart } from '../scenarios/LoadProfileChart'
 
 /** /scenarios/:id: steps, load profile with live preview, thresholds, timeout (FR-04 AC4). */
@@ -239,6 +240,8 @@ function ScenarioEditor({ id }: { id: string }) {
           </Field>
         </div>
       </Card>
+
+      <ScenarioTrend scenarioId={id} p95LimitMs={data.definition.thresholds?.p95LatencyMs ?? null} />
 
       <details className="group rounded-xl border border-rule bg-surface text-sm">
         <summary className="flex cursor-pointer items-center gap-2 rounded-xl px-4 py-3 font-medium text-ink-soft transition-colors select-none hover:text-ink">

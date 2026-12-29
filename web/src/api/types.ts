@@ -107,6 +107,22 @@ export type RunStatus = 'Queued' | 'Assigned' | 'Running' | 'Completed' | 'Faile
 
 export type RunVerdict = 'Passed' | 'Failed' | 'Inconclusive'
 
+/** F-21: one completed run in its scenario's trend. */
+export interface TrendPoint {
+  runId: string
+  label: string | null
+  queuedAt: string
+  verdict: RunVerdict | null
+  isBaseline: boolean
+  agentSaturated: boolean
+  peakVirtualUsers: number
+  /** Open model only; peakVirtualUsers is then 0. */
+  peakArrivalsPerSecond: number | null
+  p95Ms: number
+  requestsPerSecond: number
+  errorRatePercent: number
+}
+
 export interface Run {
   id: string
   projectId: string
