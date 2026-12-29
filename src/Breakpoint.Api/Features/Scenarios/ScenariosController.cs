@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
 using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Scenarios;
@@ -12,7 +13,8 @@ using Microsoft.Extensions.Options;
 namespace Breakpoint.Api.Features.Scenarios;
 
 [ApiController]
-public sealed class ScenariosController(AppDbContext db, ScenarioSecrets secrets, IOptions<SafetyLimits> limits, TimeProvider clock) : ControllerBase
+public sealed class ScenariosController(
+    AppDbContext db, ScenarioSecrets secrets, IOptions<SafetyLimits> limits, IOptions<Quotas> quotas, TimeProvider clock) : ControllerBase
 {
     /// <summary>§17: a scenario body is small; anything bigger is refused before model binding reads it.</summary>
     public const int MaxRequestBytes = 64 * 1024;
@@ -53,6 +55,11 @@ public sealed class ScenariosController(AppDbContext db, ScenarioSecrets secrets
         if (await ValidateAsync(projectId, request.TargetId, definition, cancellationToken) is { } invalid)
         {
             return invalid;
+        }
+
+        if (await db.Scenarios.CountAsync(s => s.ProjectId == projectId, cancellationToken) >= quotas.Value.MaxScenariosPerProject)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: $"A project can have at most {quotas.Value.MaxScenariosPerProject} scenarios. Delete one first.");
         }
 
         var now = clock.GetUtcNow();

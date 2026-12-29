@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
@@ -13,7 +14,7 @@ namespace Breakpoint.Api.Features.Targets;
 
 [ApiController]
 public sealed class TargetsController(
-    AppDbContext db, TargetVerifier verifier, IOptions<TargetOptions> options, TimeProvider clock) : ControllerBase
+    AppDbContext db, TargetVerifier verifier, IOptions<TargetOptions> options, IOptions<Quotas> quotas, TimeProvider clock) : ControllerBase
 {
     public const string VerifyRateLimitPolicy = "verify";
 
@@ -56,6 +57,11 @@ public sealed class TargetsController(
         if (await db.Targets.AnyAsync(t => t.ProjectId == projectId && t.Origin == origin, cancellationToken))
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: $"{origin} is already a target of this project.");
+        }
+
+        if (await db.Targets.CountAsync(t => t.ProjectId == projectId, cancellationToken) >= quotas.Value.MaxTargetsPerProject)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: $"A project can have at most {quotas.Value.MaxTargetsPerProject} targets. Delete one first.");
         }
 
         var target = new Target

@@ -49,6 +49,7 @@ builder.Services.AddPlatformAuth(builder.Configuration);
 builder.Services.AddDataProtection().SetApplicationName("breakpoint");
 builder.Services.AddSingleton<ScenarioSecrets>();
 builder.Services.AddTargets(builder.Configuration, builder.Environment);
+builder.Services.Configure<Quotas>(builder.Configuration.GetSection(Quotas.Section));
 builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.AddCi();
 builder.Services.AddSharing();
