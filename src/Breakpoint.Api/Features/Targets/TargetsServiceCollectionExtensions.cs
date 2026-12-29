@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Breakpoint.Engine.Safety;
+using DnsClient;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
@@ -24,6 +25,7 @@ internal static class TargetsServiceCollectionExtensions
         services.AddHttpClient(TargetVerifier.HttpClientName, client => client.Timeout = TargetVerifier.Timeout)
             .ConfigurePrimaryHttpMessageHandler(sp =>
                 GuardedConnect.CreateHandler(sp.GetRequiredService<IOptions<TargetOptions>>().Value.Guard, TargetVerifier.Timeout));
+        services.AddSingleton<IDnsTxtLookup>(_ => new DnsTxtLookup(new LookupClient(DnsTxtLookup.Configure(new LookupClientOptions()))));
         services.AddScoped<TargetVerifier>();
 
         // Verification makes the platform send a request somewhere: per-user limit so it can't be used

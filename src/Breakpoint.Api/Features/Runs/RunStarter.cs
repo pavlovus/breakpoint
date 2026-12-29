@@ -73,7 +73,7 @@ public sealed partial class RunStarter(
         }
 
         // Ownership can change at any time: fetch the file again right before sending load.
-        var recheck = await verifier.VerifyAsync(target.Origin, target.VerificationToken, cancellationToken);
+        var recheck = await verifier.VerifyAsync(target.Origin, target.VerificationToken, target.VerificationMethod, cancellationToken);
         target.LastVerificationAttemptAt = now;
         target.LastVerificationError = recheck.Error;
         if (!recheck.Success)

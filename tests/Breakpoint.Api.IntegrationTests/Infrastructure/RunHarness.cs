@@ -60,7 +60,8 @@ public sealed class RunHarness : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static async Task<RunHarness> StartAsync(SqlServerFixture sql, IReadOnlyDictionary<string, string?>? settings = null)
+    public static async Task<RunHarness> StartAsync(
+        SqlServerFixture sql, IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null)
     {
         await ResetAsync(sql.RunsConnectionString);
         var connectionString = sql.RunsConnectionString;
@@ -75,10 +76,11 @@ public sealed class RunHarness : IAsyncDisposable
         }
 
         var logs = new CapturingLoggerProvider();
-        var factory = new ApiFactory(connectionString, all, services =>
+        var factory = new ApiFactory(connectionString, all, s =>
         {
-            services.AddSingleton<TimeProvider>(clock);
-            services.AddSingleton<ILoggerProvider>(logs);
+            s.AddSingleton<TimeProvider>(clock);
+            s.AddSingleton<ILoggerProvider>(logs);
+            services?.Invoke(s);
         });
         var harness = new RunHarness(factory, site, clock) { Logs = logs };
         (harness.User, harness.UserAccount) = await factory.LoginAsNewUserAsync();
@@ -118,12 +120,12 @@ public sealed class RunHarness : IAsyncDisposable
     }
 
     /// <summary>Two steps; by default a 10 s ramp to <paramref name="virtualUsers"/> + 20 s hold = 30 s planned.</summary>
-    public async Task<Guid> CreateScenarioAsync(int virtualUsers = 10, int rampSeconds = 10, int holdSeconds = 20)
+    public async Task<Guid> CreateScenarioAsync(int virtualUsers = 10, int rampSeconds = 10, int holdSeconds = 20, Guid? targetId = null)
     {
         var response = await User.PostAsJsonAsync($"/api/projects/{ProjectId}/scenarios", new
         {
             name = "Browse " + Guid.NewGuid().ToString("N")[..6],
-            targetId = TargetId,
+            targetId = targetId ?? TargetId,
             definition = new
             {
                 steps = new object[] { new { name = "List", method = "GET", path = "/api/products" }, new { name = "Search", method = "GET", path = "/api/search?q=x" } },
