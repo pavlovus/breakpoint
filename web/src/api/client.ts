@@ -75,10 +75,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}, retried 
     }
     throw error
   }
-  if (response.status === 204 || response.headers.get('Content-Length') === '0') {
-    return undefined as T
-  }
-  return (await response.json()) as T
+  // An answer without a body (204, or 202 "accepted"); a proxy may drop the Content-Length: 0 that would announce it.
+  const text = await response.text()
+  return (text === '' ? undefined : JSON.parse(text)) as T
 }
 
 export const postJson = <T>(path: string, body?: unknown) =>

@@ -26,6 +26,13 @@ describe('apiFetch', () => {
     expect(headerOf(init, 'Content-Type')).toBe('application/json')
   })
 
+  it('accepts an answer without a body, also when nothing announces it', async () => {
+    document.cookie = 'XSRF-TOKEN=token-1; path=/'
+    stubFetch({ 'POST /api/auth/register': { status: 202 } })
+
+    await expect(postJson('/api/auth/register', { email: 'a@b.c' })).resolves.toBeUndefined()
+  })
+
   it('fetches a token first when there is none yet', async () => {
     const fetch = stubFetch({
       'GET /api/auth/antiforgery': () => {
