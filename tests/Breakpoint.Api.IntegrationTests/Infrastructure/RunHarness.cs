@@ -94,6 +94,14 @@ public sealed class RunHarness : IAsyncDisposable
         return harness;
     }
 
+    /// <summary>A new session of <see cref="User"/>, for tests that moved the clock beyond the first one's end.</summary>
+    public async Task<HttpClient> LoginAgainAsync()
+    {
+        var client = Factory.CreateBrowserClient();
+        (await client.LoginAsync(UserAccount.Email!, ApiFactory.Password)).EnsureSuccessStatusCode();
+        return client;
+    }
+
     /// <summary>What the target site answers, beside the verification file (which keeps the target verified).</summary>
     public void ServeSite(RequestDelegate site) => Site.ServeVerificationFile(_verificationFile, site);
 

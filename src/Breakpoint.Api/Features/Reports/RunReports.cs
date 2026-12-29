@@ -19,7 +19,8 @@ namespace Breakpoint.Api.Features.Reports;
 /// </summary>
 public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, TimeProvider clock)
 {
-    /// <summary>Bump when <see cref="RunReportContent"/> changes shape: older summaries are then recomputed on read.</summary>
+    /// <summary>Bump when <see cref="RunReportContent"/> changes shape: older summaries are then recomputed on
+    /// read, except those of purged runs, which must stay readable (new members need a default).</summary>
     public const int FormatVersion = 1;
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -55,7 +56,8 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
         ArgumentNullException.ThrowIfNull(run);
         var stored = await db.RunSummaries.IgnoreQueryFilters([AppDbContext.OwnerFilter]).AsNoTracking()
             .SingleOrDefaultAsync(s => s.RunId == run.Id, cancellationToken);
-        if (stored is not null && stored.FormatVersion == FormatVersion)
+        // A purged run has nothing left to compute from: its summary stays valid whatever its version (ADR-047).
+        if (stored is not null && (stored.FormatVersion == FormatVersion || run.HistogramsPurgedAt is not null))
         {
             return ToReport(run, stored.ComputedAt, JsonSerializer.Deserialize<RunReportContent>(stored.Summary, Json)!);
         }
