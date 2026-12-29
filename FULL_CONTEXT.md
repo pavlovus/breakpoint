@@ -12,7 +12,7 @@
 ### 0.1 For me (Pavlo)
 - Keep this file at the repo root. Create a short `CLAUDE.md` next to it with one line: *"Read `FULL_CONTEXT.md` fully before doing anything. It is the source of truth. Follow its working agreement (§0.2)."*
 - Before each Claude Code session: tell it which milestone/task ID (§19) to work on.
-- After each milestone: update the **Progress tracker** (§19.3), the **Decision Log** (§22) and the **Learning notes** (§21.4).
+- After each milestone: update the **Progress tracker** (§19.3) and the **Decision Log** (§22).
 - I must be able to explain **every** line that ends up in `main`. This project exists to close real skill gaps, not to look busy.
 
 ### 0.2 Working agreement for Claude Code
@@ -1009,18 +1009,7 @@ For a non-technical interviewer stop after step 5 and offer the rest.
 ### 21.3 README outline (public)
 Title + one-line pitch → live demo link + shared demo report link → GIF of a live run → what it does (4 bullets) → architecture diagram → tech stack → **safety design** (verification, SSRF, caps, ROE) → load model & accuracy (closed model, coordinated omission, accuracy test results) → CI/CD & performance gate → infrastructure & Linux agent → observability → testing → Slowshop bottlenecks (what telemetry showed, fixes) → limitations & trade-offs → roadmap (§20) → **"How this was built"**: personal project, Dec 2026, AI-assisted development (Claude Code) under explicit review rules; all code reviewed and understood by me.
 
-### 21.4 Learning notes (fill in during development)
-- [ ] C#: `async/await`, `Task` vs `ValueTask`, `CancellationToken` linking, `Channel<T>`, `Interlocked`, `Stopwatch.GetTimestamp`, `Span<T>` basics, records, nullable reference types
-- [ ] .NET networking: `HttpClient`/`SocketsHttpHandler` lifetime, connection pooling, `ConnectCallback`, HTTP/1.1 vs HTTP/2, DNS caching, TLS handshake cost
-- [ ] ASP.NET Core: middleware order, auth schemes (cookie + custom bearer + agent), policies, antiforgery, rate limiting, SignalR groups and auth, BackgroundService + `IServiceScopeFactory`, Options validation
-- [ ] EF Core: global query filters, concurrency tokens, upsert patterns, `ExecuteUpdate`, JSON columns, migrations & bundles
-- [ ] Performance concepts: percentiles, histograms (HDR), Little's law, closed vs open model, coordinated omission, saturation, thread-pool starvation, N+1
-- [ ] Security: SSRF + DNS rebinding, IMDS, token hashing & constant-time compare, CSRF vs bearer auth
-- [ ] Azure: App Service (Linux) + WebSockets + health check, managed identity, Azure SQL free offer & Entra auth, App Insights/KQL, alerts, VM + NSG
-- [ ] Azure DevOps: stages/jobs/deployment jobs, Environments with VM resources, approvals, secret variables, workload identity service connections
-- [ ] Linux: systemd units & hardening, `LimitNOFILE`, sysctl network tuning, `ss`, journald, ufw/nftables, cloud-init
-
-### 21.5 The Azure / DevOps setup in plain words (interview-ready)
+### 21.4 The Azure / DevOps setup in plain words (interview-ready)
 **Honesty line:** the base infrastructure was provisioned with Azure CLI in Cloud Shell together with an AI assistant (I logged in and approved everything); I can explain every decision.
 
 **Big picture:** browser → control plane (App Service) → SQL (runs, metrics), Blob (keys), App Insights (telemetry). A Linux VM runs the load agent, which pulls jobs from the control plane and sends load to Slowshop (separate App Service plan) — the system under test with its own database and telemetry. Azure DevOps builds, deploys everything (including the agent to the VM) and runs a performance gate.
@@ -1122,7 +1111,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decided (ADR-049): no PAYG; screenshots, video, README and a LinkedIn post before the deadline, revive when needed |
 | B1 Slowshop behaves differently day to day (noisy neighbours, cold starts) | inconsistent demo numbers | warm-up run before the demo; compare against baseline from the same day; mention variability honestly |
 | Scope too big for 5 days | half-finished demo | MUST list is the product; SHOULDs are optional; freeze Mon 18:00 |
-| Code generated faster than understood | weak interview answers | §0.2 review rules; learning notes; Tuesday read-through |
+| Code generated faster than understood | weak interview answers | §0.2 review rules; Tuesday read-through |
 | No direct e-learning domain fit with Bitville | weaker "I know your business" angle | story: consultancies maintaining client apps need exactly this before releases |
 
 ---
