@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
-using Breakpoint.Api.Features.Registration;
+using Breakpoint.Api.Features.Email;
 using Breakpoint.Api.IntegrationTests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,7 +15,7 @@ public sealed partial class RegistrationTests(SqlServerFixture sql)
     private static readonly Dictionary<string, string?> Open = new()
     {
         ["Registration:Enabled"] = "true",
-        ["Registration:PublicUrl"] = "https://breakpoint.example/",
+        ["Email:PublicUrl"] = "https://breakpoint.example/",
         ["Registration:MaxUsers"] = "100000",
         ["Email:SmtpHost"] = "smtp.example",
         ["Email:From"] = "noreply@breakpoint.example",
@@ -165,7 +165,7 @@ public sealed partial class RegistrationTests(SqlServerFixture sql)
     [Fact]
     public async Task One_address_gets_one_message_in_five_minutes_and_the_site_a_limited_number_a_day()
     {
-        await using var site = await StartAsync(("Registration:MaxEmailsPerDay", "2"));
+        await using var site = await StartAsync(("Email:MaxPerDay", "2"));
         var email = NewEmail();
 
         await site.AskAsync(email);
@@ -228,14 +228,14 @@ public sealed partial class RegistrationTests(SqlServerFixture sql)
     }
 
     [Theory]
-    [InlineData("Registration:PublicUrl", "")]
+    [InlineData("Email:PublicUrl", "")]
     [InlineData("Email:SmtpHost", "")]
     [InlineData("Email:From", "not an address")]
     public async Task The_api_refuses_to_start_half_configured(string key, string value)
     {
         await using var factory = new ApiFactory(sql.ConnectionString, new Dictionary<string, string?>(Open) { [key] = value });
 
-        Assert.Contains("Registration:Enabled needs", Assert.ThrowsAny<InvalidOperationException>(() => factory.Services).Message, StringComparison.Ordinal);
+        Assert.Contains(" needs ", Assert.ThrowsAny<InvalidOperationException>(() => factory.Services).Message, StringComparison.Ordinal);
     }
 
     [Fact]
