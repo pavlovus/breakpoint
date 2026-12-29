@@ -5,9 +5,9 @@ import { ApiError } from '../api/client'
 import { errorMessage } from '../components/format'
 import { PlusIcon } from '../components/icons'
 import { table } from '../components/table'
-import { Alert, Badge, Button, Card, Field, inputClass, QueryState } from '../components/ui'
+import { Alert, Badge, Button, Card, CopyButton, Field, inputClass, QueryState } from '../components/ui'
 import { useMe } from '../auth/me'
-import { useCreateUser, useSetUserEnabled, useUsers } from './hooks'
+import { useCreatePasswordResetLink, useCreateUser, useSetUserEnabled, useUsers } from './hooks'
 
 const schema = z.object({
   email: z.email('Enter a valid email address.').max(256),
@@ -24,6 +24,7 @@ export function UsersPage() {
   const users = useUsers()
   const create = useCreateUser()
   const setEnabled = useSetUserEnabled()
+  const resetLink = useCreatePasswordResetLink()
   const me = useMe()
   const { register, handleSubmit, reset, formState } = useForm<UserForm>({
     resolver: zodResolver(schema),
@@ -67,6 +68,10 @@ export function UsersPage() {
       </Card>
 
       {setEnabled.isError ? <Alert>{errorMessage(setEnabled.error)}</Alert> : null}
+      {resetLink.isError ? <Alert>{errorMessage(resetLink.error)}</Alert> : null}
+      {resetLink.data ? (
+        <ResetLinkCard email={resetLink.variables.email} url={`${window.location.origin}/reset-password#${resetLink.data.token}`} onDone={() => resetLink.reset()} />
+      ) : null}
       <QueryState isPending={users.isPending} error={users.error} />
       {users.data ? (
         <div className={table.wrap}>
@@ -87,6 +92,16 @@ export function UsersPage() {
                   <td className={`${table.td} text-ink-soft`}>{u.displayName}</td>
                   <td className={table.td}><Badge tone={u.roles.includes('Admin') ? 'accent' : 'neutral'} dot={false}>{u.roles.join(', ')}</Badge>{u.isDisabled ? <span className="ml-2"><Badge tone="fail">Disabled</Badge></span> : null}</td>
                   <td className={`${table.td} text-right`}>
+                    {u.isDisabled ? null : (
+                      <Button
+                        variant="ghost"
+                        disabled={resetLink.isPending}
+                        aria-label={`Reset password of ${u.email}`}
+                        onClick={() => resetLink.mutate(u)}
+                      >
+                        Reset password
+                      </Button>
+                    )}
                     {u.id === me.data?.id ? null : (
                       <Button
                         variant="ghost"
@@ -109,5 +124,22 @@ export function UsersPage() {
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** Whoever opens the link gets the account, so it is on screen once and the text says how to pass it on. */
+function ResetLinkCard({ email, url, onDone }: { email: string; url: string; onDone: () => void }) {
+  return (
+    <section className="animate-rise space-y-4 rounded-xl border border-pass/30 bg-surface p-5 ring-4 ring-pass-soft">
+      <Alert tone="success">
+        Reset link for <strong>{email}</strong>. Copy it now: it is shown only once. Send it to them privately: whoever opens it chooses the password. It works
+        once, for 24 hours; until then the current password stays valid.
+      </Alert>
+      <div className="flex items-start gap-2">
+        <pre aria-label="Password reset link" className="min-w-0 flex-1 rounded-lg break-all whitespace-pre-wrap border border-rule-soft bg-sunken px-3 py-2.5 font-mono text-xs leading-relaxed text-ink">{url}</pre>
+        <CopyButton text={url} label="Copy password reset link" />
+      </div>
+      <Button variant="secondary" onClick={onDone}>Done</Button>
+    </section>
   )
 }

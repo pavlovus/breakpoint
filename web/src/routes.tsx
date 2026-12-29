@@ -10,6 +10,7 @@ import { TargetPage } from './pages/TargetPage'
 export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
   { path: '/register', lazy: async () => ({ Component: (await import('./pages/RegisterPage')).RegisterPage }) },
+  { path: '/reset-password', lazy: async () => ({ Component: (await import('./pages/ResetPasswordPage')).ResetPasswordPage }) },
   // Public: a shared report needs no session (F-15). Lazy, like the run page, for the chart library.
   { path: '/r/:token', lazy: async () => ({ Component: (await import('./pages/SharedRunPage')).SharedRunPage }) },
   {

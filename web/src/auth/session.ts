@@ -28,6 +28,15 @@ export function useCompleteRegistration() {
   })
 }
 
+/** ADR-064: whether people can ask for a reset link by email themselves. */
+export const usePasswordReset = () =>
+  useQuery({ queryKey: ['password-reset'], queryFn: () => apiFetch<{ byEmail: boolean }>('/api/auth/password-reset'), staleTime: 60_000, retry: false })
+
+export const useAskToResetPassword = () => useMutation({ mutationFn: (email: string) => postJson<void>('/api/auth/password-reset', { email }) })
+
+export const useSetNewPassword = () =>
+  useMutation({ mutationFn: (reset: { token: string; password: string }) => postJson<void>('/api/auth/password-reset/complete', reset) })
+
 export function useLogout() {
   const client = useQueryClient()
   return useMutation({

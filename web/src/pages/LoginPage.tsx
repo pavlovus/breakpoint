@@ -48,6 +48,7 @@ export function LoginPage() {
           {login.isPending ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
+      <p className="mt-6 text-sm text-muted"><Link className={textLinkClass} to="/reset-password">Forgot your password?</Link></p>
     </AuthLayout>
   )
 }
