@@ -99,7 +99,7 @@ internal static class AuthExtensions
                     ProblemDetails = new ProblemDetails
                     {
                         Status = StatusCodes.Status429TooManyRequests,
-                        Title = "Too many requests. Try again in a minute.",
+                        Title = "Too many requests. Try again later.",
                     },
                 });
             };
@@ -117,6 +117,15 @@ internal static class AuthExtensions
         });
 
         return services;
+    }
+
+    /// <summary>Signs the user in for this browser session (closing the browser ends it).</summary>
+    public static async Task StartSessionAsync(this HttpContext context, SignInManager<AppUser> signIn, AppUser user)
+    {
+        await signIn.SignInAsync(user, isPersistent: false);
+        // The old antiforgery token belongs to the anonymous identity; issue one for the new user.
+        context.User = await signIn.CreateUserPrincipalAsync(user);
+        context.IssueAntiforgeryToken();
     }
 
     /// <summary>

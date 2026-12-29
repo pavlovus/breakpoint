@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Features.Agents;
 using Breakpoint.Api.Features.Ci;
+using Breakpoint.Api.Features.Registration;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Features.Scenarios;
 using Breakpoint.Api.Features.Sharing;
@@ -48,8 +49,9 @@ builder.Services.AddPlatformAuth(builder.Configuration);
 // stored secrets would become unreadable if that ever changed (ADR-046).
 builder.Services.AddDataProtection().SetApplicationName("breakpoint");
 builder.Services.AddSingleton<ScenarioSecrets>();
-builder.Services.AddTargets(builder.Configuration, builder.Environment);
+builder.Services.AddRegistration(builder.Configuration, builder.Environment);
 builder.Services.Configure<Quotas>(builder.Configuration.GetSection(Quotas.Section));
+builder.Services.AddTargets(builder.Configuration, builder.Environment);
 builder.Services.AddRunsAndAgents(builder.Configuration);
 builder.Services.AddCi();
 builder.Services.AddSharing();

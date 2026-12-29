@@ -58,13 +58,7 @@ public sealed class AuthController(SignInManager<AppUser> signIn, UserManager<Ap
             return InvalidCredentials();
         }
 
-        // Session cookie (isPersistent: false): closing the browser ends the session.
-        await signIn.SignInAsync(user, isPersistent: false);
-
-        // The old antiforgery token belongs to the anonymous identity; issue one for the new user.
-        HttpContext.User = await signIn.CreateUserPrincipalAsync(user);
-        HttpContext.IssueAntiforgeryToken();
-
+        await HttpContext.StartSessionAsync(signIn, user);
         return await ToMeResponse(user);
     }
 
