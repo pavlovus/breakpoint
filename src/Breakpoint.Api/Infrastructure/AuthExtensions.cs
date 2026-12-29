@@ -1,10 +1,12 @@
 using System.Threading.RateLimiting;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Breakpoint.Api.Infrastructure;
 
@@ -22,8 +24,12 @@ internal static class AuthExtensions
     /// ASP.NET Core Identity with its cookie as the only UI scheme (ADR-003): password hashing, lockout and
     /// security-stamp revalidation come from the framework instead of hand-written code.
     /// </summary>
-    public static IServiceCollection AddPlatformAuth(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddPlatformAuth(
+        this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
+        // The Vite dev server talks http to the API, and antiforgery refuses to work over http with "Always".
+        var secure = environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+
         services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
         services.AddIdentityCore<AppUser>(options =>
             {
@@ -46,7 +52,7 @@ internal static class AuthExtensions
         {
             options.Cookie.Name = "bp_auth";
             options.Cookie.HttpOnly = true;
-            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SecurePolicy = secure;
             options.Cookie.SameSite = SameSiteMode.Strict;
             options.ExpireTimeSpan = TimeSpan.FromHours(8);
             options.SlidingExpiration = true;
@@ -73,7 +79,7 @@ internal static class AuthExtensions
         {
             options.HeaderName = AntiforgeryHeaderName;
             options.Cookie.Name = "bp_af";
-            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SecurePolicy = secure;
             options.Cookie.SameSite = SameSiteMode.Strict;
         });
 
@@ -134,12 +140,13 @@ internal static class AuthExtensions
     /// </summary>
     public static void IssueAntiforgeryToken(this HttpContext context)
     {
-        var antiforgery = context.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>();
+        var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
         var tokens = antiforgery.GetAndStoreTokens(context);
+        var cookie = context.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie;
         context.Response.Cookies.Append(AntiforgeryCookieName, tokens.RequestToken!, new CookieOptions
         {
             HttpOnly = false,
-            Secure = true,
+            Secure = cookie.Build(context).Secure,
             SameSite = SameSiteMode.Strict,
             Path = "/",
         });

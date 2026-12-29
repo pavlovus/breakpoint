@@ -51,7 +51,7 @@ builder.Services.AddPlatformTelemetry(builder.Configuration);
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("sql", tags: ["ready"]);
 
-builder.Services.AddPlatformAuth(builder.Configuration);
+builder.Services.AddPlatformAuth(builder.Configuration, builder.Environment);
 // Encrypts auth cookies and secret scenario headers. The name is pinned: by default it is the app's folder, and the
 // stored secrets would become unreadable if that ever changed (ADR-046).
 builder.Services.AddDataProtection().SetApplicationName("breakpoint");
