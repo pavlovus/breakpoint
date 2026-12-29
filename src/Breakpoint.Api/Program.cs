@@ -39,6 +39,13 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSignalR()
     .AddJsonProtocol(options => options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
+// The OpenAPI document is built from these options, not from those of the controllers above. Without them it would describe
+// enums as integers and numbers as "number or string", and the SPA types generated from it would be wrong (ADR-060).
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
+});
 builder.Services.AddPlatformTelemetry(builder.Configuration);
 
 builder.Services.AddHealthChecks()
