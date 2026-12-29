@@ -83,7 +83,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   location: location
   tags: tags
   properties: {
-    // Not burstable: a B-series VM ran out of CPU credits and measured its own slowness (ADR-048).
+    // Not the cheaper Standard_B2ats_v2: the region had no capacity left for that series (ADR-048).
     hardwareProfile: { vmSize: 'Standard_D2ls_v5' }
     storageProfile: {
       imageReference: { publisher: 'Canonical', offer: 'ubuntu-24_04-lts', sku: 'server', version: 'latest' }
