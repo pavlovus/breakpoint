@@ -105,6 +105,8 @@ export type Agent = Schemas['AgentResponse']
 /** The answer to registering an agent or rotating its secret; the secret is shown this once. */
 export type AgentCredentials = Schemas['AgentCredentialsResponse']
 export type AdminUser = Schemas['AdminUserResponse']
+/** The token of the page /reset-password; shown this once. */
+export type PasswordResetLink = Schemas['PasswordResetLinkResponse']
 
 /** `userId` is null when the platform itself acted; `details` is a JSON object. */
 export type AuditEntry = Schemas['AuditEntryResponse']
