@@ -75,8 +75,9 @@ A load tester is a traffic cannon. These rules decide where it may point:
 
 ## Load model and accuracy
 
+- **Two load models:** the closed one below, and an open one where new users arrive at a planned rate and waiting counts as latency (no coordinated omission).
 - **Closed model:** each virtual user sends its steps one after another and waits for each answer. Throughput then follows Little's law, so *requests per second plateauing while virtual users grow* is the signature of saturation, and the report detects it.
-- **Known limitation:** a closed model under-reports latency under overload (coordinated omission), because a slow target slows the load down. The report says so. An open, arrival-rate model is on the roadmap.
+- **Known limitation:** a closed model under-reports latency under overload (coordinated omission), because a slow target slows the load down. The report says so, and the open model corrects for it.
 - **Percentiles are never averaged.** Each second and step has its own latency histogram, with 3 significant digits. Windows, steps and whole runs come from **merged** histograms, which is exact.
 - **Tested against known answers:**
   - against a local server that answers in 100 ms, at 50 virtual users, the measured p50 is within 100–110 ms;

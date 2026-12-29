@@ -22,11 +22,24 @@ When the target slows down, every virtual user sends less often, so throughput s
 
 In a closed model, a slow response delays that user's next request: the load generator politely waits for the target. Under trouble it therefore sends fewer requests than real users would, and the latencies it records **understate** what users arriving at a fixed rate would experience. This is called *coordinated omission*.
 
-The report states this in its footer. Breakpoint's numbers are a lower bound on latency under overload, and an accurate measure below the knee of the curve. The fix is an **open model** (F-19, Phase B): requests scheduled at a constant arrival rate, each latency measured from its *intended* send time.
+The report states this in its footer. Closed-model numbers are a lower bound on latency under overload, and an accurate measure below the knee of the curve. When the question is "can we take this much traffic?", use the open model.
+
+## Open model
+
+The stages plan a number of **new users per second** instead of a number of users. Each new user goes through the steps once and leaves. The target can't slow the arrivals down.
+
+- **Arrivals are evenly spaced.** At 20/s one comes every 50 ms; during a ramp the spacing follows the planned rate exactly.
+- **At most 200 users are in progress at a time.** When all are busy, arrivals wait for a free one, and none is dropped.
+- **Waiting counts as latency.** The first request of a user who had to wait is timed from the **planned** arrival, not from when it was finally sent. That is the correction for coordinated omission. If a user was free, latency runs from the send, so the agent's own timer (about 1 ms) is not blamed on the target. Later steps are always timed from their send.
+- **"Virtual users" becomes a result:** the users in progress. It stays flat while the target keeps up and climbs when it doesn't.
+- **Load in the report is the planned arrival rate:** "handled up to ~40 new users/s". If more than 5 % of the planned users were not served by the end, the report says how many were.
+- **Limits:** new users per second × steps may not exceed 300 requests/s, and the think times between the steps may not by themselves need 200 users.
+
+Which one to choose: the closed model answers "how many people can use it at once?" (an internal tool, a fixed team), the open model "how much traffic can it take?" (a public site).
 
 ## What is measured
 
-- **Latency:** from just before the request is sent until the whole response body has been read (bodies above 1 MB are cut there and flagged). Timestamps come from `Stopwatch.GetTimestamp()`, in microseconds.
+- **Latency:** from just before the request is sent (open model: see above for users who had to wait) until the whole response body has been read (bodies above 1 MB are cut there and flagged). Timestamps come from `Stopwatch.GetTimestamp()`, in microseconds.
 - **Which second a request belongs to:** the second in which it **completed**, counted from the run's start. Every second reports every step, including zero rows, so charts have no gaps.
 - **Into the latency histogram:**
   - requests that got an answer;
@@ -68,6 +81,7 @@ These tests run in CI and against localhost only:
 
 - **Latency:** against a local server that answers after exactly 100 ms, at 50 virtual users, the measured p50 must be within 100–110 ms (`LoadRunnerTests`).
 - **Timeouts:** with a 1 s timeout against a server that answers after 5 s, every request is a timeout, recorded at its waiting time (p50 within 1.0–1.2 s).
+- **Open model:** against a server that takes 500 ms, arrivals keep the planned 20/s (± 5 %) and p50 stays within 500–530 ms. With 2 virtual users against a server that takes 200 ms, half of the users have to wait, and the measured latency grows to seconds.
 - **Rate cap:** 20 virtual users against an instant endpoint with a cap of 50 req/s: the server never sees more than cap + 1 requests in any one-second window.
 - **Statistics:** every statistic has unit tests with known inputs (`Breakpoint.Engine.Tests`): histogram bucketing and merging, percentiles, windows, capacity point (clean pass, early breach, single spike, plateau), saturation, verdicts and the comparison deltas.
 - **End to end:** a real agent against a real control plane and a local target, from start to report.
