@@ -53,12 +53,17 @@ public sealed class PerfGateScriptTests
     public async Task A_breached_threshold_exits_1()
     {
         await using var api = await FakeCiApi.StartAsync();
-        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Failed, Summary(passed: false))));
+        var summary = Summary(passed: false);
+        api.Polls.Enqueue((200, Run(RunStatus.Completed, RunVerdict.Failed, summary with
+        {
+            Checks = [.. summary.Checks, new ReportCheck(ThresholdMetric.P95LatencyMs, 300, 0, false, 1, "Search", NoData: true)],
+        })));
 
         var result = await RunScriptAsync(api);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Check:    FAIL P95LatencyMs = 1900 (limit 500)", result.Output, StringComparison.Ordinal);
+        Assert.Contains("Check:    FAIL [Search] P95LatencyMs = no requests (limit 300)", result.Output, StringComparison.Ordinal);
         Assert.Contains("performance gate FAILED", result.Output, StringComparison.Ordinal);
     }
 

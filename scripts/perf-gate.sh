@@ -153,7 +153,7 @@ jq -r '
     | "Summary:  \(.sentence)",
       "Requests: \(.requests) (\(.averageRequestsPerSecond) req/s on average, peak \(.peakVirtualUsers) virtual users), \(.errorRatePercent) % errors",
       "Latency:  p95 \(.p95Ms) ms, p99 \(.p99Ms) ms",
-      (.checks[] | "Check:    \(if .passed then "PASS" else "FAIL" end) \(.metric) = \(.measured) (limit \(.limit))")),
+      (.checks[] | "Check:    \(if .passed then "PASS" else "FAIL" end) \(if .stepName then "[\(.stepName)] " else "" end)\(.metric) = \(if .noData then "no requests" else .measured end) (limit \(.limit))")),
   (.baseline // empty
     | if .runId == null then "Baseline: none marked for this scenario; nothing to compare with"
       else "Baseline: \(if .passed then "PASS" else "FAIL" end) p95 was \(.p95Ms) ms\(if .changePercent == null then "" else ", change \(.changePercent) %" end) (limit +\(.maxRegressionPercent) %)",

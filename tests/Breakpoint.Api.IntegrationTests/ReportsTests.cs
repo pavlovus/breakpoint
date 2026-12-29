@@ -111,6 +111,40 @@ public sealed class ReportsTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task A_step_over_its_own_limit_fails_a_run_that_is_fine_as_a_whole()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var created = await h.User.PostAsJsonAsync($"/api/projects/{h.ProjectId}/scenarios", new
+        {
+            name = "Step limits",
+            targetId = h.TargetId,
+            definition = new
+            {
+                steps = new object[]
+                {
+                    new { name = "List", path = "/a", thresholds = new { p95LatencyMs = 500 } },
+                    new { name = "Search", path = "/b", thresholds = new { p95LatencyMs = 50, maxErrorRatePercent = 1 } },
+                },
+                stages = new[] { new { durationSeconds = 30, targetVirtualUsers = 5 } },
+            },
+        }, Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var agent = await h.RegisterAgentAsync();
+        var run = await h.StartRunAsync((await created.Content.ReadFromJsonAsync<RunHarness.IdDto>(Ct))!.Id);
+        await agent.NextJobAsync();
+        await agent.StartedAsync(run.Id);
+        await PostSecondsAsync(agent, run.Id, 0, Enumerable.Range(0, 20));
+        (await agent.FinishedAsync(run.Id, RunEndReason.Completed)).EnsureSuccessStatusCode();
+
+        var report = await ReportAsync(h, run.Id);
+
+        Assert.Equal("Failed", report.Verdict);
+        Assert.True(report.Summary.HasThresholds);
+        Assert.Equal([("List", true), ("Search", false), ("Search", true)], report.Summary.Checks.Select(c => (c.StepName, c.Passed)));
+        Assert.EndsWith("Limits of single steps were missed: Search (p95 100 ms, limit 50 ms).", report.Summary.Sentence, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_cancelled_run_is_inconclusive_but_still_has_a_report_of_what_ran()
     {
         await using var h = await RunHarness.StartAsync(sql);
@@ -214,7 +248,7 @@ public sealed class ReportsTests(SqlServerFixture sql)
 
     private sealed record StepDto(int StepIndex, string Name, StatsDto Stats);
 
-    private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed);
+    private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed, string? StepName = null);
 
     private sealed record WindowDto(int StartSecond, int Seconds, bool? MeetsThresholds);
 

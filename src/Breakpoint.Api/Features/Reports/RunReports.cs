@@ -132,7 +132,7 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
 
         var analysis = RunAnalyzer.Analyze(definition, samples, limits.Value.MaxRequestsPerSecond);
         var targetName = Uri.TryCreate(run.TargetOrigin, UriKind.Absolute, out var origin) ? origin.Authority : run.TargetOrigin;
-        return (RunReportContent.From(analysis, ReportSentence.Build(analysis, targetName, definition.Thresholds), definition.Thresholds is not null), analysis);
+        return (RunReportContent.From(analysis, ReportSentence.Build(analysis, targetName, definition.Thresholds), analysis.Checks.Count > 0), analysis);
     }
 }
 
@@ -165,7 +165,7 @@ public sealed record RunReportContent(
             ReportStats.From(analysis.Overall),
             [.. analysis.Steps.Select(s => new ReportStep(s.StepIndex, s.Name, s.Method, s.Path, ReportStats.From(s.Stats)))],
             [.. analysis.Errors.Select(e => new ReportError(e.StepIndex, e.StepName, e.Kind, e.StatusCode, e.Count, e.FirstSecond, RunAnalyzer.Describe(e.Kind, e.StatusCode)))],
-            [.. analysis.Checks.Select(c => new ReportCheck(c.Metric, c.Limit, Math.Round(c.Measured, c.Metric == ThresholdMetric.ErrorRatePercent ? 2 : 1), c.Passed))],
+            [.. analysis.Checks.Select(c => new ReportCheck(c.Metric, c.Limit, Math.Round(c.Measured, c.Metric == ThresholdMetric.ErrorRatePercent ? 2 : 1), c.Passed, c.StepIndex, c.StepName, c.NoData))],
             [.. capacity.Windows.Select(ReportWindow.From)],
             capacity.CapacityPoint is { } point ? ReportWindow.From(point) : null,
             capacity.FirstBreach is { } breach ? ReportWindow.From(breach) : null,
@@ -213,7 +213,9 @@ public sealed record ReportStep(int StepIndex, string Name, string Method, strin
 
 public sealed record ReportError(int StepIndex, string StepName, ErrorKind Kind, int? StatusCode, long Count, int FirstSecond, string Description);
 
-public sealed record ReportCheck(ThresholdMetric Metric, double Limit, double Measured, bool Passed);
+/// <summary>Without a step the check is about the whole run (as in every summary stored before step limits existed).</summary>
+public sealed record ReportCheck(
+    ThresholdMetric Metric, double Limit, double Measured, bool Passed, int? StepIndex = null, string? StepName = null, bool NoData = false);
 
 public sealed record ReportWindow(
     int StartSecond, int Seconds, double AverageVirtualUsers, double RequestsPerSecond, double ErrorRatePercent, double P95Ms, double P99Ms,
