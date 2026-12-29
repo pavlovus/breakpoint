@@ -52,6 +52,10 @@ stages:
           - script: npm run lint && npm run typecheck && npm test && npm run build
             displayName: Web lint, typecheck, test, build
             workingDirectory: web
+          # openapi.json itself is compared with the API by an integration test below (ADR-060).
+          - script: npm run generate:api && git diff --exit-code -- src/api/schema.ts
+            displayName: API types match the OpenAPI document
+            workingDirectory: web
           - script: npm audit --audit-level=high
             displayName: npm audit (high+)
             workingDirectory: web
