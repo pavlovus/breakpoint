@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { HttpMethod, LoadModel, LoadStage, ScenarioDefinition } from '../api/types'
+import type { HttpMethod, LoadModel, LoadStage, ScenarioDefinition, ScenarioThresholds } from '../api/types'
 import { peakTarget } from './loadProfile'
 
 // Client-side mirror of the server rules (ScenarioValidator, FR-04 AC2) for instant feedback. The server
@@ -21,6 +21,13 @@ const optionalNumber = (min: number, max: number, message: string) =>
     const n = Number(s)
     return Number.isFinite(n) && n >= min && n <= max
   }, message)
+
+/** The limits of the run and of a single step are the same three numbers. */
+const thresholdsSchema = z.object({
+  p95LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
+  p99LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
+  maxErrorRatePercent: optionalNumber(0, 100, 'Between 0 and 100 %.'),
+})
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,49})\s*\}\}/g
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,49}$/
@@ -82,6 +89,7 @@ const stepSchema = z.object({
       if (extract.findIndex((other) => other.name === e.name) < i) ctx.addIssue({ code: 'custom', message: 'Extracted twice in this step.', path: [i, 'name'] })
     })
   }),
+  thresholds: thresholdsSchema,
 })
 
 /** Every {{name}} must be extracted by an earlier step; its own values don't exist yet when a step is sent. */
@@ -126,11 +134,7 @@ export const scenarioFormSchema = z.object({
         }
       }),
     requestTimeoutSeconds: int(1, 30, 'Timeout'),
-    thresholds: z.object({
-      p95LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
-      p99LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
-      maxErrorRatePercent: optionalNumber(0, 100, 'Between 0 and 100 %.'),
-    }),
+    thresholds: thresholdsSchema,
   }).superRefine(checkLoad),
 })
 
@@ -168,10 +172,26 @@ export const newHeader = (): StepForm['headers'][number] => ({ name: '', value: 
 
 export const newExtraction = (): StepForm['extract'][number] => ({ name: '', source: 'JsonBody', expression: '' })
 
-export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0, extract: [] })
+export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0, extract: [], thresholds: toThresholdsForm(null) })
 
 const fromOptional = (s: string): number | null => (s.trim() === '' ? null : Number(s))
 const toOptional = (n: number | null | undefined): string => (n === null || n === undefined ? '' : String(n))
+
+function toThresholdsForm(thresholds: ScenarioThresholds | null | undefined): z.infer<typeof thresholdsSchema> {
+  return {
+    p95LatencyMs: toOptional(thresholds?.p95LatencyMs),
+    p99LatencyMs: toOptional(thresholds?.p99LatencyMs),
+    maxErrorRatePercent: toOptional(thresholds?.maxErrorRatePercent),
+  }
+}
+
+/** Null when nothing is limited. */
+function toThresholds(form: z.infer<typeof thresholdsSchema>): ScenarioThresholds | null {
+  const p95LatencyMs = fromOptional(form.p95LatencyMs)
+  const p99LatencyMs = fromOptional(form.p99LatencyMs)
+  const maxErrorRatePercent = fromOptional(form.maxErrorRatePercent)
+  return p95LatencyMs === null && p99LatencyMs === null && maxErrorRatePercent === null ? null : { p95LatencyMs, p99LatencyMs, maxErrorRatePercent }
+}
 
 export function toForm(name: string, targetId: string, definition: ScenarioDefinition): ScenarioForm {
   return {
@@ -188,23 +208,16 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
         expectedStatus: toOptional(s.expectedStatus),
         thinkTimeMs: s.thinkTimeMs,
         extract: (s.extract ?? []).map((e) => ({ ...e })),
+        thresholds: toThresholdsForm(s.thresholds),
       })),
       stages: definition.stages.map((s) => ({ ...s, targetArrivalsPerSecond: s.targetArrivalsPerSecond ?? 0 })),
       requestTimeoutSeconds: definition.requestTimeoutSeconds,
-      thresholds: {
-        p95LatencyMs: toOptional(definition.thresholds?.p95LatencyMs),
-        p99LatencyMs: toOptional(definition.thresholds?.p99LatencyMs),
-        maxErrorRatePercent: toOptional(definition.thresholds?.maxErrorRatePercent),
-      },
+      thresholds: toThresholdsForm(definition.thresholds),
     },
   }
 }
 
 export function toDefinition(form: ScenarioForm): ScenarioDefinition {
-  const { thresholds } = form.definition
-  const p95 = fromOptional(thresholds.p95LatencyMs)
-  const p99 = fromOptional(thresholds.p99LatencyMs)
-  const errorRate = fromOptional(thresholds.maxErrorRatePercent)
   return {
     steps: form.definition.steps.map((s) => ({
       name: s.name.trim(),
@@ -215,6 +228,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       expectedStatus: fromOptional(s.expectedStatus),
       thinkTimeMs: s.thinkTimeMs,
       extract: s.extract,
+      thresholds: toThresholds(s.thresholds),
     })),
     loadModel: form.definition.loadModel,
     stages: form.definition.stages.map((s) => ({
@@ -224,7 +238,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       targetArrivalsPerSecond: Number.isInteger(s.targetArrivalsPerSecond) ? s.targetArrivalsPerSecond : 0,
     })),
     requestTimeoutSeconds: form.definition.requestTimeoutSeconds,
-    thresholds: p95 === null && p99 === null && errorRate === null ? null : { p95LatencyMs: p95, p99LatencyMs: p99, maxErrorRatePercent: errorRate },
+    thresholds: toThresholds(form.definition.thresholds),
   }
 }
 

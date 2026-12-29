@@ -4,7 +4,7 @@ import { formatCount, formatMs, formatPercent } from '../components/format'
 import { CheckIcon, CrossIcon, DashIcon } from '../components/icons'
 import { table } from '../components/table'
 import { QueryState } from '../components/ui'
-import { formatMetric, inconclusiveReason, methodNote, metricLabel, verdictTitle } from './reportText'
+import { checkResult, formatMetric, inconclusiveReason, measured, methodNote, metricLabel, verdictTitle } from './reportText'
 
 const verdictTone = {
   Passed: { text: 'text-pass', disc: 'bg-pass text-white', bar: 'bg-pass', icon: <CheckIcon width={20} height={20} strokeWidth={2.2} /> },
@@ -27,6 +27,8 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
   const { summary } = report
   const verdict = report.verdict ?? 'Inconclusive'
   const tone = verdictTone[verdict]
+  const runChecks = summary.checks.filter((c) => c.stepName == null)
+  const stepChecks = summary.checks.filter((c) => c.stepName != null)
 
   return (
     <section className="space-y-5" aria-label="Report">
@@ -45,9 +47,14 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
           </div>
         </div>
 
-        {summary.checks.length > 0 ? (
-          <ul className={`grid border-t border-rule-soft ${checkColumns[summary.checks.length] ?? 'sm:grid-cols-3'}`} aria-label="Thresholds">
-            {summary.checks.map((c, i) => <CheckItem key={c.metric} check={c} index={i} />)}
+        {runChecks.length > 0 ? (
+          <ul className={`grid border-t border-rule-soft ${checkColumns[runChecks.length] ?? 'sm:grid-cols-3'}`} aria-label="Thresholds">
+            {runChecks.map((c, i) => <CheckItem key={c.metric} check={c} index={i} />)}
+          </ul>
+        ) : null}
+        {stepChecks.length > 0 ? (
+          <ul className="grid gap-x-10 gap-y-1.5 border-t border-rule-soft px-6 py-4 text-sm sm:grid-cols-2 sm:px-7" aria-label="Limits of single steps">
+            {stepChecks.map((c) => <StepCheckItem key={`${c.stepIndex}-${c.metric}`} check={c} />)}
           </ul>
         ) : null}
       </div>
@@ -96,6 +103,22 @@ function CheckItem({ check: c, index }: { check: ThresholdCheck; index: number }
       <span aria-hidden className="relative mt-3 block h-1.5 rounded-full bg-rule-soft">
         <span className={`absolute inset-y-0 left-0 origin-left animate-fill rounded-full ${c.passed ? 'bg-pass' : 'bg-fail'}`} style={{ width: `${fill * 100}%`, ...delay }} />
         <span className="absolute -top-1 bottom-[-4px] w-0.5 rounded-full bg-ink/45" style={{ left: `${(1 / 1.5) * 100}%` }} />
+      </span>
+    </li>
+  )
+}
+
+/** The limit of one step: one line, because a scenario can have thirty of them. */
+function StepCheckItem({ check: c }: { check: ThresholdCheck }) {
+  return (
+    <li className="flex items-baseline gap-2">
+      {c.passed ? <CheckIcon width={12} height={12} className="shrink-0 text-pass" /> : <CrossIcon width={12} height={12} className="shrink-0 text-fail" />}
+      <span className="min-w-0 flex-1 truncate" title={c.stepName ?? undefined}>
+        <span className="font-medium text-ink">{c.stepName}</span> <span className="text-muted">{metricLabel[c.metric]}</span>
+      </span>
+      <span className="whitespace-nowrap tabular-nums">
+        <span className={`font-semibold ${c.passed ? 'text-pass' : 'text-fail'}`}>{measured(c)}</span>{' '}
+        <span className="text-xs text-muted">{checkResult(c)} {formatMetric(c.metric, c.limit)}</span>
       </span>
     </li>
   )

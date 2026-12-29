@@ -45,6 +45,19 @@ describe('reportMarkdown', () => {
     expect(rows.map((r) => r.replaceAll('\\|', '').split('|').length)).toEqual([9, 9])
   })
 
+  it('names the step a limit belongs to and says when nothing was measured', () => {
+    const checks: RunReport['summary']['checks'] = [
+      { metric: 'P95LatencyMs', limit: 500, measured: 640, passed: false, stepIndex: null, stepName: null },
+      { metric: 'P95LatencyMs', limit: 200, measured: 150, passed: true, stepIndex: 0, stepName: 'A|B' },
+      { metric: 'P99LatencyMs', limit: 900, measured: 0, passed: false, stepIndex: 1, stepName: 'Pay', noData: true },
+    ]
+    const text = reportMarkdown(run, { ...report, summary: { ...report.summary, checks } })
+
+    expect(text).toContain('| p95 latency | 640 ms | 500 ms | **over** |')
+    expect(text).toContain('| A\\|B: p95 latency | 150 ms | 200 ms | within |')
+    expect(text).toContain('| Pay: p99 latency | no requests | 900 ms | **not measured** |')
+  })
+
   it('explains a run without a verdict and leaves out empty parts', () => {
     const text = reportMarkdown(
       { ...run, label: null, status: 'Cancelled' },

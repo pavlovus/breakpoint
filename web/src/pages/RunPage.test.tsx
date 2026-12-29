@@ -73,6 +73,7 @@ const report: RunReport = {
     checks: [
       { metric: 'P95LatencyMs', limit: 500, measured: 640, passed: false },
       { metric: 'ErrorRatePercent', limit: 1, measured: 1, passed: true },
+      { metric: 'P95LatencyMs', limit: 1000, measured: 1900, passed: false, stepIndex: 1, stepName: 'Search' },
     ],
     windows: [],
     capacityPoint: null,
@@ -122,6 +123,9 @@ describe('RunPage', () => {
     expect(screen.getByText(report.summary.sentence)).toBeTruthy()
     const thresholds = screen.getByRole('list', { name: 'Thresholds' })
     expect(within(thresholds).getByText('640 ms')).toBeTruthy()
+    expect(within(thresholds).queryByText('Search')).toBeNull()
+    const stepLimit = within(screen.getByRole('list', { name: 'Limits of single steps' })).getByRole('listitem')
+    expect(stepLimit.textContent).toBe('Search p95 latency1.90 s over 1.00 s')
     const steps = screen.getByRole('table', { name: 'Steps, slowest first' })
     const rows = within(steps).getAllByRole('row').slice(1)
     expect(rows[0]?.textContent).toContain('Search')

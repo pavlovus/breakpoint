@@ -46,6 +46,8 @@ export interface ScenarioStep {
   thinkTimeMs: number
   /** Values taken from the response, for {{name}} in later steps. */
   extract: StepExtraction[]
+  /** Limits for this step alone, besides those of the whole run. Missing in scenarios saved before they existed. */
+  thresholds?: ScenarioThresholds | null
 }
 
 export interface StepExtraction {
@@ -231,7 +233,17 @@ export interface RunReport {
       firstSecond: number
       description: string
     }[]
-    checks: { metric: 'P95LatencyMs' | 'P99LatencyMs' | 'ErrorRatePercent'; limit: number; measured: number; passed: boolean }[]
+    checks: {
+      metric: 'P95LatencyMs' | 'P99LatencyMs' | 'ErrorRatePercent'
+      limit: number
+      measured: number
+      passed: boolean
+      /** Missing or null: a limit of the whole run. */
+      stepIndex?: number | null
+      stepName?: string | null
+      /** The step never sent a request, so its limit counts as missed. */
+      noData?: boolean
+    }[]
     windows: ReportWindow[]
     capacityPoint: ReportWindow | null
     firstBreach: ReportWindow | null

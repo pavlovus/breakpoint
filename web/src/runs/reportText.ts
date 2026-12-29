@@ -3,7 +3,8 @@ import { formatCount, formatMs, formatPercent } from '../components/format'
 
 /** The words of a report, shared by the page and its Markdown export so that both always say the same. */
 
-type Metric = RunReport['summary']['checks'][number]['metric']
+type Check = RunReport['summary']['checks'][number]
+type Metric = Check['metric']
 
 export const verdictTitle = {
   Passed: 'Passed: the thresholds held',
@@ -14,6 +15,11 @@ export const verdictTitle = {
 export const metricLabel = { P95LatencyMs: 'p95 latency', P99LatencyMs: 'p99 latency', ErrorRatePercent: 'Error rate' } as const
 
 export const formatMetric = (metric: Metric, value: number) => (metric === 'ErrorRatePercent' ? formatPercent(value) : formatMs(value))
+
+export const measured = (check: Check) => (check.noData ? 'no requests' : formatMetric(check.metric, check.measured))
+
+/** Stands before the limit: "within 500 ms", "over 500 ms", "limit 500 ms". */
+export const checkResult = (check: Check) => (check.passed ? 'within' : check.noData ? 'limit' : 'over')
 
 export function inconclusiveReason(status: RunStatus, agentSaturated: boolean): string {
   if (agentSaturated) return 'The load agent ran out of CPU during the run, so these numbers are unreliable.'

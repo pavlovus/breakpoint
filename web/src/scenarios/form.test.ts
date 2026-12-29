@@ -20,6 +20,12 @@ describe('scenario form schema', () => {
     expect(errorPaths(form)).toContain('definition.steps.0.path')
   })
 
+  it('checks the limits of a step like those of the run', () => {
+    const form = valid()
+    form.definition.steps[0]!.thresholds = { p95LatencyMs: '0', p99LatencyMs: '', maxErrorRatePercent: '0' }
+    expect(errorPaths(form)).toEqual(['definition.steps.0.thresholds.p95LatencyMs'])
+  })
+
   it.each(['Host', 'content-length', 'Bad Header'])('rejects header name %s', (name) => {
     const form = valid()
     form.definition.steps[0]!.headers = [{ ...newHeader(), name, value: 'x' }]
@@ -144,8 +150,8 @@ describe('form ↔ API conversion', () => {
   it('round-trips a definition, mapping empty strings to null', () => {
     const definition: ScenarioDefinition = {
       steps: [
-        { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [{ name: 'id', source: 'JsonBody', expression: 'items[0].id' }] },
-        { name: 'Order', method: 'POST', path: '/api/orders', headers: [{ name: 'Content-Type', value: 'application/json' }], body: '{}', expectedStatus: 201, thinkTimeMs: 250, extract: [] },
+        { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [{ name: 'id', source: 'JsonBody', expression: 'items[0].id' }], thresholds: { p95LatencyMs: 200.5, p99LatencyMs: null, maxErrorRatePercent: 0 } },
+        { name: 'Order', method: 'POST', path: '/api/orders', headers: [{ name: 'Content-Type', value: 'application/json' }], body: '{}', expectedStatus: 201, thinkTimeMs: 250, extract: [], thresholds: null },
       ],
       loadModel: 'Open',
       stages: [{ durationSeconds: 60, targetVirtualUsers: 50, targetArrivalsPerSecond: 5 }],
@@ -173,6 +179,14 @@ describe('form ↔ API conversion', () => {
     const form = valid()
     form.definition.thresholds = { p95LatencyMs: '', p99LatencyMs: '', maxErrorRatePercent: '' }
     expect(toDefinition(form).thresholds).toBeNull()
+  })
+
+  it('opens a scenario saved before steps had limits', () => {
+    const definition = defaultDefinition()
+    delete definition.steps[0]!.thresholds
+    const form = toForm('S', 't', definition)
+    expect(errorPaths(form)).toEqual([])
+    expect(toDefinition(form).steps[0]!.thresholds).toBeNull()
   })
 
   it('maps server error keys onto form paths', () => {

@@ -1,7 +1,7 @@
 import type { Run, RunReport, SharedRun } from '../api/types'
 import { formatCount, formatDateTime, formatMs, formatPercent } from '../components/format'
 import { formatDuration, peakLoad } from '../scenarios/loadProfile'
-import { formatMetric, inconclusiveReason, methodNote, metricLabel, verdictTitle } from './reportText'
+import { formatMetric, inconclusiveReason, measured, methodNote, metricLabel, verdictTitle } from './reportText'
 
 /** What the owner's run page and the shared page both have. */
 export type ExportedRun = Pick<
@@ -31,7 +31,10 @@ export function reportMarkdown(run: ExportedRun, report: RunReport): string {
   if (summary.checks.length > 0) {
     blocks.push('## Thresholds', table(
       ['Metric', 'Measured', 'Limit', 'Result'],
-      summary.checks.map((c) => [metricLabel[c.metric], formatMetric(c.metric, c.measured), formatMetric(c.metric, c.limit), c.passed ? 'within' : '**over**']),
+      summary.checks.map((c) => [
+        c.stepName == null ? metricLabel[c.metric] : `${escape(c.stepName)}: ${metricLabel[c.metric]}`,
+        measured(c), formatMetric(c.metric, c.limit), c.passed ? 'within' : c.noData ? '**not measured**' : '**over**',
+      ]),
     ))
   }
 

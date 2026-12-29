@@ -224,7 +224,7 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <SectionTitle title="Pass/fail thresholds and timeout" hint="Leave a threshold empty to not check it." />
+        <SectionTitle title="Pass/fail thresholds and timeout" hint="For the whole run; a step can have its own limits above. Leave a threshold empty to not check it." />
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="p95 latency (ms)" error={errors.definition?.thresholds?.p95LatencyMs?.message}>
             <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.p95LatencyMs')} />
@@ -360,6 +360,15 @@ function StepEditor({ index, count, control, register, setValue, errors, onMove,
           </Field>
           <Field label="Think time (ms)" error={e?.thinkTimeMs?.message} hint="Pause after this step" className="col-span-6 md:col-span-3">
             <input type="number" className={`${inputClass} tabular-nums`} {...register(`definition.steps.${index}.thinkTimeMs`, { valueAsNumber: true })} />
+          </Field>
+          <Field label="Max p95 (ms)" error={e?.thresholds?.p95LatencyMs?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.p95LatencyMs} {...register(`definition.steps.${index}.thresholds.p95LatencyMs`)} />
+          </Field>
+          <Field label="Max p99 (ms)" error={e?.thresholds?.p99LatencyMs?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.p99LatencyMs} {...register(`definition.steps.${index}.thresholds.p99LatencyMs`)} />
+          </Field>
+          <Field label="Max errors (%)" error={e?.thresholds?.maxErrorRatePercent?.message} hint="This step only" className="col-span-4 md:col-span-2">
+            <input inputMode="decimal" className={`${inputClass} tabular-nums`} aria-invalid={!!e?.thresholds?.maxErrorRatePercent} {...register(`definition.steps.${index}.thresholds.maxErrorRatePercent`)} />
           </Field>
         </div>
 
