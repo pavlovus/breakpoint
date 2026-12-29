@@ -10,7 +10,7 @@ Built with .NET 10, React and Azure. **Test only systems you own or are authoriz
 
 ## What it does
 
-- **Proves you own the target, then loads it safely.** A target is tested only after you publish a random token at `/.well-known/breakpoint-verification.txt`, and every run stays inside hard caps.
+- **Proves you own the target, then loads it safely.** A target is tested only after you publish a random token on the site or in its DNS, and every run stays inside hard caps.
 - **Runs a scenario and shows it live.** Steps (method, path, headers, body, expected status), stages (ramp virtual users up and down), thresholds (p95, p99, error rate). Charts update every second over SignalR.
 - **Writes a report a manager can read.** A verdict and one sentence come first, for example *"Slowshop handled up to ~40 virtual users (~160 req/s) with p95 under 500 ms; above that p95 rose to 1.9 s"*. The capacity point, saturation hint, per-step and error tables and charts follow.
 - **Guards releases in CI.** An Azure DevOps stage runs a scenario against the freshly deployed app and fails the pipeline when a threshold is breached. Each run can be compared with its scenario's baseline (per step, regressions > 10 % flagged), shared as a read-only link, and opened in the target's own App Insights for the same minutes.
@@ -61,7 +61,7 @@ flowchart LR
 
 A load tester is a traffic cannon. These rules decide where it may point:
 
-- **Ownership verification.** A target can be tested only after the owner publishes a 256-bit random token at `/.well-known/breakpoint-verification.txt`. The file is re-checked right before every run, and a verification expires after 30 days.
+- **Ownership verification.** A target can be tested only after the owner publishes a 256-bit random token at `/.well-known/breakpoint-verification.txt`, or in a DNS TXT record `_breakpoint-verify.<host>`. A record alone would let anyone point their own domain at a stranger's server, so with DNS the site must also answer with a valid certificate for the host. The token is re-checked right before every run, and a verification expires after 30 days.
 - **SSRF guard at connect time.** Every connection, from both the agent and the verifier, resolves DNS and checks *each* address before connecting. Refused: loopback, private and CGNAT ranges, link-local (including the Azure instance metadata endpoint `169.254.169.254`), Azure's WireServer `168.63.129.16`, multicast and reserved ranges, and their IPv6 forms. Checking at connect time, not only when the URL is saved, defeats DNS rebinding.
 - **No redirects** are followed, by the agent or the verifier.
 - **Hard caps,** enforced by both the control plane and the agent: 200 virtual users, 300 requests/s, 600 s per run, one run per agent, 20 runs per user per day.
@@ -172,7 +172,6 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 
 ## Roadmap
 
-- **Open model:** constant arrival rate, latency from the intended send time.
 - **Distributed agents:** histograms already merge exactly.
 - **Agents on demand:** started by the control plane.
 - **Server-side breakdown in the report:** the target's slowest dependencies.
