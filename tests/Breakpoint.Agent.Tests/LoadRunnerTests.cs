@@ -79,7 +79,8 @@ public sealed class LoadRunnerTests : IAsyncLifetime
 
         Assert.InRange(sink.Sum(r => r.Timeouts), 2, 3);
         Assert.Equal(0, sink.Sum(r => r.Successes));
-        Assert.InRange(sink.MergedHistogram().ValueAtPercentile(50), 1_000_000, 1_200_000);
+        // The timeout is armed just before the latency clock starts and timers tick in milliseconds: slightly under 1 s is right.
+        Assert.InRange(sink.MergedHistogram().ValueAtPercentile(50), 990_000, 1_200_000);
     }
 
     [Fact]
