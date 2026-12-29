@@ -9,6 +9,7 @@
     "lint": "oxlint --deny-warnings",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "generate:api": "npm ci --prefix openapi --no-fund --no-audit && openapi/node_modules/.bin/openapi-typescript openapi/openapi.json -o src/api/schema.ts",
     "preview": "vite preview"
   },
   "dependencies": {

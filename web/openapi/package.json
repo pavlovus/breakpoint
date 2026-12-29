@@ -1,0 +1,10 @@
+{
+  "name": "breakpoint-api-types",
+  "private": true,
+  "type": "module",
+  "description": "Generates ../src/api/schema.ts. Separate from the app because openapi-typescript needs the TypeScript 5 API (ADR-060).",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "~5.9.3"
+  }
+}

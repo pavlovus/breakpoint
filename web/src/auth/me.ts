@@ -1,12 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, apiFetch } from '../api/client'
-
-export interface Me {
-  id: string
-  email: string
-  displayName: string
-  roles: string[]
-}
+import type { Me } from '../api/types'
 
 /** The signed-in user, or `null` when the API says 401 (not signed in). Other errors propagate. */
 export async function getMe(): Promise<Me | null> {

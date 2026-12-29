@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, postJson } from '../api/client'
-import type { Me } from './me'
+import type { Me } from '../api/types'
 
 export function useLogin() {
   const client = useQueryClient()
