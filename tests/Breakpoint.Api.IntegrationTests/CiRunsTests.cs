@@ -272,6 +272,61 @@ public sealed class CiRunsTests(SqlServerFixture sql)
         Assert.Contains($"\"ciTokenId\":\"{token.CiToken.Id}\"", audit.Details, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_poll_can_compare_p95_with_the_baseline_without_touching_the_verdict()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (ci, _) = await TokenAsync(h);
+        using var _ci = ci;
+        var agent = await h.RegisterAgentAsync();
+        async Task<CiRunDto> CompareAsync(Guid runId, string limit) =>
+            await ReadAsync(await ci.GetAsync($"/api/ci/runs/{runId}?maxP95RegressionPercent={limit}", Ct));
+
+        var first = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        var active = await CompareAsync(first.RunId, "20");
+        await CompleteAsync(agent, first.RunId, latencyMs: 100);
+        var noBaseline = await CompareAsync(first.RunId, "20");
+        (await h.User.PostAsync($"/api/runs/{first.RunId}/baseline", null, Ct)).EnsureSuccessStatusCode();
+        var second = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        await CompleteAsync(agent, second.RunId, latencyMs: 130);
+        var tooSlow = await CompareAsync(second.RunId, "20");
+        var allowed = await CompareAsync(second.RunId, "50.5");
+        var notAsked = await PollAsync(ci, second.RunId);
+        var invalid = await ci.GetAsync($"/api/ci/runs/{second.RunId}?maxP95RegressionPercent=-1", Ct);
+
+        Assert.Null(active.Baseline); // no numbers before the end
+        Assert.Equal((null, true), (noBaseline.Baseline!.RunId, noBaseline.Baseline.Passed));
+        Assert.Equal((first.RunId, false, false), (tooSlow.Baseline!.RunId, tooSlow.Baseline.Passed, tooSlow.Baseline.ScenarioChanged));
+        Assert.InRange(tooSlow.Baseline.ChangePercent!.Value, 28, 32);
+        Assert.Equal("Passed", tooSlow.Verdict); // the scenario's own thresholds held
+        Assert.True(allowed.Baseline!.Passed);
+        Assert.Null(notAsked.Baseline);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_baseline_from_before_an_edit_of_the_scenario_is_marked()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (ci, _) = await TokenAsync(h);
+        using var _ci = ci;
+        var agent = await h.RegisterAgentAsync();
+        var first = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        await CompleteAsync(agent, first.RunId, latencyMs: 100);
+        (await h.User.PostAsync($"/api/runs/{first.RunId}/baseline", null, Ct)).EnsureSuccessStatusCode();
+        await h.WithDbAsync(db => db.Scenarios.IgnoreQueryFilters().Where(s => s.Id == h.ScenarioId).ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.Definition, x => x.Definition.Replace("/api/products", "/api/items")), Ct));
+
+        var second = await ReadAsync(await StartAsync(ci, h.ScenarioId));
+        await CompleteAsync(agent, second.RunId, latencyMs: 100);
+        var compared = await ReadAsync(await ci.GetAsync($"/api/ci/runs/{second.RunId}?maxP95RegressionPercent=10", Ct));
+
+        Assert.True(compared.Baseline!.ScenarioChanged);
+        Assert.True(compared.Baseline.Passed);
+    }
+
+    private sealed record BaselineDto(Guid? RunId, double? P95Ms, double? ChangePercent, double MaxRegressionPercent, bool Passed, bool ScenarioChanged);
+
     private sealed record CheckDto(string Metric, double Limit, double Measured, bool Passed);
 
     private sealed record SummaryDto(
@@ -279,5 +334,5 @@ public sealed class CiRunsTests(SqlServerFixture sql)
 
     private sealed record CiRunDto(
         Guid RunId, string Status, string? Verdict, int PlannedDurationSeconds, string? Label, string? FailureReason, string? Error,
-        string StatusUrl, string ReportUrl, SummaryDto? Summary);
+        string StatusUrl, string ReportUrl, SummaryDto? Summary, BaselineDto? Baseline);
 }

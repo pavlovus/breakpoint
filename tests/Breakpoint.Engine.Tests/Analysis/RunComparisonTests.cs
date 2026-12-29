@@ -67,6 +67,15 @@ public sealed class RunComparisonTests
         Assert.Null(changes[3].Changes);
     }
 
+    [Theory]
+    [InlineData(100, 115, 15, true)] // exactly at the limit
+    [InlineData(100, 115.1, 15, false)]
+    [InlineData(100, 60, 0, true)] // faster never fails
+    [InlineData(100, 100.04, 0, false)] // exact values, although the change is shown as 0.0 %
+    [InlineData(0, 500, 10, true)] // nothing to compare with
+    public void The_gate_limit_is_inclusive_and_uses_exact_values(double baseline, double current, double limit, bool within) =>
+        Assert.Equal(within, RunComparison.IsWithin(baseline, current, limit));
+
     [Fact]
     public void Repeated_step_names_pair_up_in_order()
     {

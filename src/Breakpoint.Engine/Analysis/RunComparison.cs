@@ -92,6 +92,13 @@ public static class RunComparison
         return new MetricChange(metric, baseline, current, Math.Round(change, 1), worse, better);
     }
 
+    /// <summary>
+    /// The CI gate's own limit (FR-09 AC3), stricter or looser than <see cref="ThresholdPercent"/>. Compares exact
+    /// values, not the rounded change; a baseline of 0 has nothing to be slower than.
+    /// </summary>
+    public static bool IsWithin(double baseline, double current, double maxRegressionPercent) =>
+        baseline <= 0 || (current - baseline) / baseline * 100 <= maxRegressionPercent;
+
     /// <summary>("Search", 0), ("Search", 1), ... so repeated step names pair up in order.</summary>
     private static List<((string Name, int Occurrence) Key, ComparedValues Values)> Keyed(IReadOnlyList<(string Name, ComparedValues Values)> steps)
     {
