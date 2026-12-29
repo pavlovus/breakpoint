@@ -195,6 +195,8 @@ public sealed class SecretHeadersTests(SqlServerFixture sql)
         await using var h = await RunHarness.StartAsync(sql);
         var scenario = await CreateAsync(h);
         var doomed = await h.StartRunAsync(scenario.Id);
+        // The test clock stands still: with equal times the queue order of the two runs would be random.
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
         var healthy = await h.StartRunAsync();
         var foreign = new EphemeralDataProtectionProvider().CreateProtector("other").Protect(Secret);
         await h.WithDbAsync(async db =>
