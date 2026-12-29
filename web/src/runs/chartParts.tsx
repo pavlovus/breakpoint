@@ -29,7 +29,7 @@ export function Chart({ title, description, legend, height, children }: { title:
         </span>
       </figcaption>
       {/* A table next to the charts carries the same data for screen readers. */}
-      <div className={`${height} w-full`} aria-hidden>
+      <div className={`${height} w-full print:h-auto`} aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
           {children}
         </ResponsiveContainer>

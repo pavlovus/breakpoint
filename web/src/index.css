@@ -62,7 +62,8 @@
   --shadow-lift: 0 1px 2px rgb(23 32 51 / 0.06), 0 8px 24px -12px rgb(23 32 51 / 0.18);
 }
 
-@media (prefers-color-scheme: dark) {
+/* On screen only: paper is always light. */
+@media screen and (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --paper: #0f1522;
@@ -258,5 +259,43 @@
   ::view-transition-old(*),
   ::view-transition-new(*) {
     animation: none !important;
+  }
+}
+
+/* F-23: "Print / save as PDF" of a report. */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  * {
+    animation: none !important;
+    /* The verdict, bars and shaded windows are backgrounds, which browsers leave out by default. */
+    print-color-adjust: exact;
+  }
+
+  :root {
+    --paper: #fff;
+  }
+
+  /* Charts are sized in pixels for the screen; their viewBox lets them scale to the sheet. The library keeps them in a
+     box of zero size, so that one needs a width too. */
+  .recharts-responsive-container,
+  .recharts-responsive-container > div,
+  .recharts-wrapper,
+  .recharts-surface {
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  figure,
+  tr,
+  dl {
+    break-inside: avoid;
+  }
+
+  h2,
+  caption {
+    break-after: avoid;
   }
 }

@@ -85,7 +85,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
         </LineChart>
       </Chart>
 
-      <details className="group rounded-xl border border-rule bg-surface">
+      <details className="group print:hidden rounded-xl border border-rule bg-surface">
         <summary className="flex cursor-pointer items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium text-ink-soft transition-colors select-none hover:text-ink">
           <ChevronDownIcon className="-rotate-90 text-faint transition-transform duration-200 group-open:rotate-0" />
           <span>Show numbers</span>
