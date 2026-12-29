@@ -1,6 +1,7 @@
 /** Shared table look: quiet header, hairline rows, a hover that follows the pointer across the row. */
 export const table = {
-  wrap: 'overflow-x-auto rounded-xl border border-rule bg-surface',
+  // relative: keeps absolutely placed sr-only text inside the scrolling box, or it widens the page on a phone.
+  wrap: 'relative overflow-x-auto rounded-xl border border-rule bg-surface',
   caption: 'px-5 pt-4 pb-3 text-left text-[15px] font-semibold text-ink',
   head: 'border-y border-rule-soft bg-sunken/70 text-xs text-muted',
   th: 'px-3 py-2.5 font-medium first:pl-5 last:pr-5',

@@ -32,6 +32,7 @@ public sealed class RunsTests(SqlServerFixture sql)
         Assert.Equal("run.start", audit.Action);
         Assert.Equal(h.UserAccount.Id, audit.UserId);
         Assert.Contains("\"peakVirtualUsers\":10", audit.Details, StringComparison.Ordinal);
+        Assert.Contains("\"trigger\":\"Manual\"", audit.Details, StringComparison.Ordinal);
         Assert.Equal(run.Id, Assert.Single(page!.Items).Id);
         Assert.Equal(1, page.Total);
     }

@@ -73,6 +73,12 @@ public sealed class Run
     /// <summary>The reference its scenario's later runs are compared with (FR-09, ADR-039). At most one per scenario.</summary>
     public bool IsBaseline { get; set; }
 
+    /// <summary>
+    /// When retention emptied the run's per-second histograms (ADR-047). From then on its stored summary can't be
+    /// computed again, so nothing may drop or replace it.
+    /// </summary>
+    public DateTimeOffset? HistogramsPurgedAt { get; set; }
+
     public byte[] RowVersion { get; init; } = [];
 }
 

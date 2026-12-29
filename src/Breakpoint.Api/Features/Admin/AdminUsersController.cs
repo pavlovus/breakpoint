@@ -1,7 +1,9 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Auth;
+using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -13,8 +15,8 @@ namespace Breakpoint.Api.Features.Admin;
 [ApiController]
 [Route("api/admin/users")]
 [Authorize(Roles = Roles.Admin)]
-public sealed partial class AdminUsersController(UserManager<AppUser> users, ILogger<AdminUsersController> logger)
-    : ControllerBase
+public sealed partial class AdminUsersController(
+    UserManager<AppUser> users, AppDbContext db, TimeProvider clock, ILogger<AdminUsersController> logger) : ControllerBase
 {
     [HttpGet]
     public async Task<IReadOnlyList<MeResponse>> List(CancellationToken cancellationToken)
@@ -42,6 +44,10 @@ public sealed partial class AdminUsersController(UserManager<AppUser> users, ILo
             DisplayName = request.DisplayName,
         };
 
+        // Saved by CreateAsync together with the user: the store shares this DbContext. A rejected user saves neither.
+        // No email in the details: the audit log is append-only, and the user's id is enough to find it (§17).
+        var adminId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        AuditLog.Add(db, clock.GetUtcNow(), adminId, "user.create", nameof(AppUser), user.Id, new { request.IsAdmin });
         var result = await users.CreateAsync(user, request.Password);
         if (result.Succeeded)
         {
@@ -59,13 +65,13 @@ public sealed partial class AdminUsersController(UserManager<AppUser> users, ILo
         }
 
         // Ids only: emails are PII and stay out of logs (§17).
-        LogUserCreated(users.GetUserId(User), user.Id, request.IsAdmin);
+        LogUserCreated(adminId, user.Id, request.IsAdmin);
         var response = new MeResponse(user.Id, user.Email, user.DisplayName, [request.IsAdmin ? Roles.Admin : Roles.User]);
         return Created($"/api/admin/users/{user.Id}", response);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Admin {AdminId} created user {UserId} (admin: {IsAdmin})")]
-    private partial void LogUserCreated(string? adminId, Guid userId, bool isAdmin);
+    private partial void LogUserCreated(Guid adminId, Guid userId, bool isAdmin);
 }
 
 public sealed record CreateUserRequest(

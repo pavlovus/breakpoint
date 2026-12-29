@@ -17,6 +17,9 @@ public sealed class RunOptions
     /// <summary>Queued for this long (no agent took it) → TimedOut.</summary>
     public int QueueTimeoutMinutes { get; set; } = 30;
 
+    /// <summary>Per-second histograms of runs that ended longer ago than this are emptied (§7.2, ADR-047).</summary>
+    public int HistogramRetentionDays { get; set; } = 30;
+
     public int WatchdogIntervalSeconds { get; set; } = 5;
 
     /// <summary>Tests switch the background loop off and sweep by hand with a test clock.</summary>

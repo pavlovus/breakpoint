@@ -117,6 +117,8 @@ public sealed partial class RunWatchdogService(
                     if (active == 0)
                     {
                         signals.Active.MarkEmpty(version);
+                        // No run to watch and the database is awake: the moment for housekeeping (ADR-047).
+                        await scope.ServiceProvider.GetRequiredService<HistogramRetention>().PurgeAsync(stoppingToken);
                     }
                 }
 

@@ -65,7 +65,8 @@ A load tester is a traffic cannon. These rules decide where it may point:
 - **SSRF guard at connect time.** Every connection, from both the agent and the verifier, resolves DNS and checks *each* address before connecting. Refused: loopback, private and CGNAT ranges, link-local (including the Azure instance metadata endpoint `169.254.169.254`), Azure's WireServer `168.63.129.16`, multicast and reserved ranges, and their IPv6 forms. Checking at connect time, not only when the URL is saved, defeats DNS rebinding.
 - **No redirects** are followed, by the agent or the verifier.
 - **Hard caps,** enforced by both the control plane and the agent: 200 virtual users, 300 requests/s, 600 s per run, one run per agent, 20 runs per user per day.
-- **Kill switch:** an admin can cancel every run at once and refuse new ones. Every run start, cancel and token change is audit-logged.
+- **Kill switch:** an admin can cancel every run at once and refuse new ones, from the header of any page. Every run start, cancel, agent, user and token change is audit-logged, and admins read the log in the app.
+- **Secret headers:** a target's token can be marked secret. It is encrypted at rest, never sent back to the browser, and decrypted only for the agent that runs the test.
 - **Defence in depth on the VM:**
   - the VM has **no managed identity**, so even a failed SSRF check would find no token to steal;
   - an nftables rule drops the agent user's packets to the metadata endpoint and WireServer;

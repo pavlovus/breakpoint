@@ -41,6 +41,7 @@ internal static class AgentsServiceCollectionExtensions
         services.AddSingleton<RunLiveFeed>();
         services.AddSingleton<RunStatusBroadcaster>();
         services.AddScoped<RunWatchdog>();
+        services.AddScoped<HistogramRetention>();
         services.AddHostedService<RunWatchdogService>();
 
         // Metrics batches arrive gzip-compressed (§10). The request size limit applies to the decompressed body.

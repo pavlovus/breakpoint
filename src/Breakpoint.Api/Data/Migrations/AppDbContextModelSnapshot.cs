@@ -295,6 +295,9 @@ namespace Breakpoint.Api.Data.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<DateTimeOffset?>("HistogramsPurgedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<bool>("IsBaseline")
                         .HasColumnType("bit");
 

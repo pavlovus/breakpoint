@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScenarioDefinition } from '../api/types'
-import { defaultDefinition, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from './form'
+import { defaultDefinition, newHeader, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from './form'
 
 const valid = (): ScenarioForm => toForm('Browse', 'target-1', defaultDefinition())
 
@@ -22,14 +22,24 @@ describe('scenario form schema', () => {
 
   it.each(['Host', 'content-length', 'Bad Header'])('rejects header name %s', (name) => {
     const form = valid()
-    form.definition.steps[0]!.headers = [{ name, value: 'x' }]
+    form.definition.steps[0]!.headers = [{ ...newHeader(), name, value: 'x' }]
     expect(errorPaths(form)).toContain('definition.steps.0.headers.0.name')
   })
 
   it('rejects duplicate headers regardless of case', () => {
     const form = valid()
-    form.definition.steps[0]!.headers = [{ name: 'X-A', value: '1' }, { name: 'x-a', value: '2' }]
+    form.definition.steps[0]!.headers = [{ ...newHeader(), name: 'X-A', value: '1' }, { ...newHeader(), name: 'x-a', value: '2' }]
     expect(errorPaths(form)).toContain('definition.steps.0.headers.1.name')
+  })
+
+  it('needs a value for a new secret, but not for a stored one', () => {
+    const form = valid()
+    form.definition.steps[0]!.headers = [
+      { name: 'X-New', value: '', isSecret: true, secretId: null },
+      { name: 'X-Stored', value: '', isSecret: true, secretId: 'id-1' },
+      { name: 'X-Plain', value: '', isSecret: false, secretId: null },
+    ]
+    expect(errorPaths(form)).toEqual(['definition.steps.0.headers.0.value'])
   })
 
   it('enforces the 200 VU and 600 s caps', () => {
@@ -70,6 +80,15 @@ describe('form ↔ API conversion', () => {
     expect(form.definition.steps[0]!.expectedStatus).toBe('')
     expect(form.definition.thresholds.p99LatencyMs).toBe('')
     expect(toDefinition(form)).toEqual(definition)
+  })
+
+  it('sends a stored secret back by its id, and a normal header without secret fields', () => {
+    const definition = defaultDefinition()
+    definition.steps[0]!.headers = [
+      { name: 'Authorization', value: '', isSecret: true, secretId: 'id-1' },
+      { name: 'Accept', value: 'text/html' },
+    ]
+    expect(toDefinition(toForm('S', 't', definition)).steps[0]!.headers).toEqual(definition.steps[0]!.headers)
   })
 
   it('sends no thresholds object when every threshold is empty', () => {

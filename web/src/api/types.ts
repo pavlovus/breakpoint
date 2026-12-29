@@ -25,11 +25,19 @@ export interface Target {
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+/** A secret header arrives with an empty value; `secretId` sent back with an empty value keeps it (ADR-046). */
+export interface StepHeader {
+  name: string
+  value: string
+  isSecret?: boolean
+  secretId?: string | null
+}
+
 export interface ScenarioStep {
   name: string
   method: HttpMethod
   path: string
-  headers: { name: string; value: string }[]
+  headers: StepHeader[]
   body: string | null
   expectedStatus: number | null
   thinkTimeMs: number
@@ -278,4 +286,46 @@ export interface SharedRun {
   thresholds: ScenarioThresholds | null
   report: RunReport
   series: RunPoint[]
+}
+
+/** GET /api/admin/agents (FR-11). Live numbers come from the last heartbeat; null when there was none. */
+export interface Agent {
+  id: string
+  name: string
+  region: string | null
+  isEnabled: boolean
+  online: boolean
+  lastHeartbeatAt: string | null
+  version: string | null
+  cpuPercent: number | null
+  memoryMb: number | null
+  openSockets: number | null
+  currentRunId: string | null
+}
+
+/** The answer to registering an agent or rotating its secret; the secret is shown this once. */
+export interface AgentCredentials {
+  agent: Agent
+  secret: string
+  envFile: string
+  authorizationHeader: string
+}
+
+export interface AuditEntry {
+  id: string
+  at: string
+  /** Null when the platform itself acted (an agent reported the end of a run). */
+  userId: string | null
+  action: string
+  entityType: string
+  entityId: string
+  /** A JSON object. */
+  details: string
+}
+
+export interface AuditPage {
+  items: AuditEntry[]
+  page: number
+  pageSize: number
+  total: number
 }

@@ -23,3 +23,6 @@ export async function getMe(): Promise<Me | null> {
 export function useMe() {
   return useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000, retry: false })
 }
+
+/** Decides what the UI offers; every admin endpoint checks the role itself. */
+export const isAdmin = (me: Me | null | undefined) => me?.roles.includes('Admin') ?? false

@@ -41,6 +41,6 @@ public sealed class RunSecond
     /// <summary>JSON object status code → count.</summary>
     public required string StatusCodes { get; init; }
 
-    /// <summary>Encoded LatencyHistogram; merged for any window in M4 (never average percentiles).</summary>
+    /// <summary>Encoded LatencyHistogram; merged for any window (never average percentiles). Empty once purged (ADR-047).</summary>
     public required byte[] Histogram { get; init; }
 }

@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.9 — 2026-12-14. **M1–M5 done**: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.10 — 2026-12-29. **M1–M5 done**, the known Phase A gaps closed in code (§19.3): both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -118,7 +118,7 @@ Phase A: **registration closed** — accounts are created by Admin (abuse preven
 | F-15 | Shareable read-only report link (unguessable, revocable) | SHOULD | A/B |
 | F-16 | Step-to-step value extraction (e.g. token from login response → header of later steps) | SHOULD | B |
 | F-17 | DNS TXT verification (in addition to HTTP file) | SHOULD | B |
-| F-18 | Target auth headers stored encrypted (Data Protection) and masked in UI | SHOULD | B |
+| F-18 | Target auth headers stored encrypted (Data Protection) and masked in UI (built 2026-12-29) | SHOULD | B |
 | F-19 | Open-model load (constant arrival rate) | SHOULD | B |
 | F-20 | Agent telemetry to App Insights (role `breakpoint-agent`) | SHOULD | B |
 | F-21 | Run history trend chart per scenario | COULD | B |
@@ -172,7 +172,7 @@ Acceptance criteria marked **[T]** must have an automated test.
 - AC2 [T] Validation: path must start with `/` and cannot change the origin (no absolute URLs, no `//host`), header names validated (no `Host`, `Content-Length`, `Connection`, `Transfer-Encoding`), caps from FR-12 enforced, total duration ≤ 600 s.
 - AC3 [T] Scenario edits never change past runs: a run stores an **immutable JSON snapshot** of the scenario it executed (ADR-006, reused).
 - AC4 Scenario editor UI: form for steps and stages, live preview of the load profile as a small chart, JSON view (read-only in Phase A).
-- AC5 (SHOULD, F-18) Header values marked "secret" are encrypted at rest and shown masked; never logged; never included in shared reports.
+- AC5 [T] (F-18, ADR-046) Header values marked "secret" are encrypted at rest (scenario and run snapshot) and never sent back to the browser: the API answers an empty value plus an opaque `secretId`. Saving with an empty value and that `secretId` keeps the stored secret; a new value replaces it. After a change of target the secret must be entered again, so an existing secret can never be redirected to another host. Only the job handed to the agent holds the plain value. Never logged; never included in shared reports.
 
 ### FR-05 Runs (lifecycle)
 - AC1 States: `Queued → Assigned → Running → Completed | Failed | Cancelled | TimedOut`. Transitions only forward — the one exception is the watchdog's single `Assigned → Queued` re-queue (AC5); enforced in one place (`RunStateMachine`) with optimistic concurrency (`rowversion`).
@@ -256,7 +256,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 | Area | Requirement |
 |---|---|
 | Measurement accuracy | Agent overhead small enough not to distort results: [T] against a local test server with fixed 100 ms delay at 50 VUs, measured p50 within **100–110 ms**. Agent CPU < 80 % at cap load on the chosen VM size — otherwise results are flagged "agent saturated" in the report. |
-| Agent capacity | Sustain the caps (200 VUs / 300 rps) on the VM size in §13.6 (`Standard_B2ats_v2`) with p99 agent-side overhead < 5 ms (measured in M3). |
+| Agent capacity | Sustain the caps (200 VUs / 300 rps) on the VM size in §13.6 (`Standard_D2ls_v5`, ADR-048) with p99 agent-side overhead < 5 ms (measured in M3). |
 | Control plane performance | Metrics ingestion of 1 batch/s per run in < 100 ms p95; report page < 1 s for a 10-min run. |
 | Reliability | Idempotent metrics ingestion (sequence numbers); watchdog for lost agents; safe stop when control plane unreachable; no stuck runs. |
 | Security | §17 checklist mandatory; FR-12 non-negotiable. |
@@ -278,7 +278,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
  Browser (React SPA) ───►│ Breakpoint.Api  (control plane, one deployable)                                         │
    ▲  REST + cookies     │  - Controllers: auth, projects, targets, scenarios, runs, reports, ci, agent, admin     │
    └── SignalR (live) ◄──│  - SignalR hub /hubs/runs                                                               │
-                         │  - BackgroundServices: RunWatchdog, VerificationExpiry                                   │
+                         │  - BackgroundService: RunWatchdog (also histogram retention, ADR-047)                     │
  Azure DevOps ──────────►│  - /api/ci/* (Bearer CI token)          - serves SPA from wwwroot                       │
   (perf-gate.sh)         └───────────────┬───────────────────────────────┬──────────────────────────────────────────┘
                                          │ EF Core (managed identity)    │ OTel → App Insights (appi-coursesmith-prod)
@@ -353,17 +353,18 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 /src
   Breakpoint.Api/                 # control plane
     Features/                     # vertical slices
-      Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Ci/  Agents/  Admin/
-    Hubs/RunsHub.cs
-    Background/RunWatchdog.cs  Background/VerificationExpiry.cs
+      Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Sharing/  Ci/  Agents/  Admin/
+                                  # Runs/ also holds RunsHub, RunWatchdog and HistogramRetention; verification expiry is
+                                  #   computed on read and checked at run start, so it needs no background service
     Data/AppDbContext.cs  Data/Entities/  Data/Configurations/  Data/Migrations/  Data/DesignTimeDbContextFactory.cs
-    Infrastructure/               # auth handlers (CI token, agent key), options, telemetry
+    Infrastructure/               # cookie auth + antiforgery, security headers, audit log, kill switch, seeder, telemetry
     Program.cs
   Breakpoint.Contracts/           # DTOs of the agent protocol + scenario model (shared Api ↔ Agent)
-  Breakpoint.Engine/              # pure library: Scheduler, VirtualUser, HttpExecutor, LatencyHistogram,
-                                  #   MetricsAggregator, Safety/AddressGuard, Safety/RateLimiter,
-                                  #   Analysis/ (RunAnalyzer, CapacityAnalyzer, ReportSentence)
-  Breakpoint.Agent/               # Worker Service: AgentLoop (pull), RunExecutor, Heartbeat, ControlPlaneClient
+  Breakpoint.Engine/              # pure library: Execution/ (LoadProfile, LoadRunner, VirtualUser, RequestRateLimiter),
+                                  #   Metrics/ (LatencyHistogram, MetricsRecorder), Safety/ (AddressGuard, GuardedConnect),
+                                  #   Scenarios/ (ScenarioValidator),
+                                  #   Analysis/ (RunAnalyzer, CapacityAnalyzer, RunComparison, ReportSentence)
+  Breakpoint.Agent/               # Worker Service: AgentWorker (pull loop), RunExecutor, AgentStatus (heartbeat), ControlPlaneClient
   Slowshop.Api/                   # demo target
 /web                              # React SPA (built into Breakpoint.Api/wwwroot)
 /tests
@@ -371,7 +372,6 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   Breakpoint.Agent.Tests/         # executor vs TestTargetServer (accuracy, timeouts, cancellation, caps)
   Breakpoint.Api.IntegrationTests/ # auth, isolation, verification, run lifecycle, CI tokens, watchdog, ingestion idempotency
   Slowshop.Api.IntegrationTests/  # endpoints, regression parity (same data, only slower), verification file
-  # Test projects are created together with their first test (Engine.Tests in M2, Agent.Tests in M3).
 /pipelines
   azure-pipelines.yml             # Build → Deploy → DeployAgent → PerfGate (one file; the gate is one script step)
 /deploy/vm
@@ -380,9 +380,9 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   (no limits.conf: PAM limits don't apply to systemd services; LimitNOFILE is in the unit)
 /scripts
   perf-gate.sh  publish-agent.sh  sql/grant-managed-identity.sql  ops/create-alerts.sh
-/infra                            # Bicep mirroring the real resources (after M5, ADR-018)
 /docs
-  adr/  runbooks/  kql/  postmortems/  slowshop-bottlenecks.md  load-model.md   (architecture diagram: README, Mermaid)
+  runbooks/  kql/  slowshop-bottlenecks.md  load-model.md   (architecture diagram: README, Mermaid; ADRs: §22)
+# Phase B adds: /infra (Bicep mirroring the real resources, ADR-018), /docs/postmortems (after the incident drill, §16.5)
 ```
 
 ---
@@ -397,9 +397,9 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 | `Project` | Id, OwnerId, Name, CreatedAt | owner isolation (global query filter by current user, Admin bypass explicit) |
 | `Target` | Id, ProjectId, Origin, VerificationToken, VerificationMethod, VerifiedAt, VerificationExpiresAt, AppInsightsResourceId? (M5, F-14: ARM id of the target's App Insights component, ADR-040) | unique (ProjectId, Origin) |
 | `Scenario` | Id, ProjectId, TargetId, Name, Definition (JSON column), Version (int), RowVersion, UpdatedAt | Definition = steps + stages + thresholds + timeout; `nvarchar(max)` + `CHECK (ISJSON(...) = 1)`; FK to Target is NO ACTION (second cascade path) → deleting a used target answers 409 |
-| `Run` | Id, ProjectId, ScenarioId?, ScenarioName, TargetOrigin, ScenarioSnapshot (JSON), Status, CancelRequested, Trigger (Manual/CI), Label, StartedByUserId?, AgentId?, AssignAttempts, QueuedAt, AssignedAt?, StartedAt?, EndedAt?, LastMetricsAt?, PlannedDurationSeconds, PeakVirtualUsers, FailureReason?, Error?, AgentSaturated, Verdict? (M4: set with the terminal status; `Inconclusive` for every end but `Completed`), IsBaseline (M5, F-13), RowVersion | status changes only via `RunStateMachine` (the atomic claim `Queued → Assigned` is one SQL statement whose `WHERE Status = 'Queued'` makes it a legal transition by construction). Name + origin are copied so a run stays readable after its scenario is deleted: deleting a scenario sets `ScenarioId = NULL` on its runs (FK NO ACTION: a second cascade path Project → Scenario → Run is not allowed) |
+| `Run` | Id, ProjectId, ScenarioId?, ScenarioName, TargetOrigin, ScenarioSnapshot (JSON), Status, CancelRequested, Trigger (Manual/CI), Label, StartedByUserId?, AgentId?, AssignAttempts, QueuedAt, AssignedAt?, StartedAt?, EndedAt?, LastMetricsAt?, PlannedDurationSeconds, PeakVirtualUsers, FailureReason?, Error?, AgentSaturated, Verdict? (M4: set with the terminal status; `Inconclusive` for every end but `Completed`), IsBaseline (M5, F-13), HistogramsPurgedAt? (ADR-047), RowVersion | status changes only via `RunStateMachine` (the atomic claim `Queued → Assigned` is one SQL statement whose `WHERE Status = 'Queued'` makes it a legal transition by construction). Name + origin are copied so a run stays readable after its scenario is deleted: deleting a scenario sets `ScenarioId = NULL` on its runs (FK NO ACTION: a second cascade path Project → Scenario → Run is not allowed) |
 | `RunSecond` | RunId, StepIndex (−1 = all steps), Second, Requests, Successes, HttpErrors, Timeouts, ConnectionErrors, BodyTooLarge, ActiveVUs, P50Us, P95Us, P99Us, MaxUs, StatusCodes (JSON), Histogram (varbinary) | PK (RunId, StepIndex, Second) → idempotent upsert (delete + insert of the batch's seconds in one transaction); percentiles are computed by the server from the histogram, never taken from the agent |
-| `RunSummary` | RunId (PK), ComputedAt, Summary (JSON: totals, status codes and percentiles overall and per step, error groups, threshold checks, 10 s windows, capacity analysis, sentence) | a cache of what the `RunSecond` rows say (ADR-035): written when the agent reports the end, computed on first read for runs ended another way (watchdog, restart), deleted when late metrics arrive for an ended run. Status-code counts live in this JSON (no `RunStatusCode` table) |
+| `RunSummary` | RunId (PK), ComputedAt, Summary (JSON: totals, status codes and percentiles overall and per step, error groups, threshold checks, 10 s windows, capacity analysis, sentence) | a cache of what the `RunSecond` rows say (ADR-035): written when the agent reports the end, computed on first read for runs ended another way (watchdog, restart), deleted when late metrics arrive for an ended run; permanent once the run's histograms were purged (ADR-047). Status-code counts live in this JSON (no `RunStatusCode` table) |
 | `Agent` | Id, Name, Region, SecretHash, IsEnabled, CreatedAt, LastHeartbeatAt?, Version? | the current run is derived from `Run` (no second source of truth); live heartbeat data is kept in memory (ADR-034) |
 | `CiToken` | Id, ProjectId, Name, Prefix, SecretHash, CreatedAt, LastUsedAt?, RevokedAt? | token `bp_<prefix>_<secret>`: prefix = 12 hex chars (unique index, the lookup key), SHA-256 of the whole token stored; revoking keeps the row (list + audit). At most 20 active tokens per project (ADR-037) |
 | `ShareLink` (SHOULD) | Id, RunId, TokenHash (SHA-256, unique), CreatedAt, RevokedAt? | at most one active link per run (filtered unique index `RevokedAt IS NULL`); ended runs only; cascade from Run (ADR-041) |
@@ -410,7 +410,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 - All tables use `datetimeoffset` (UTC) for times; latencies stored as **microseconds** (`int`/`bigint`) — never floating milliseconds.
 - `Run`, `Scenario` have `rowversion` concurrency tokens; conflicts → 409 ProblemDetails.
 - Indexes: `Run (ProjectId, QueuedAt DESC)`, `Run (Status) INCLUDE (AgentId)` for queue polling, `RunSecond` clustered PK as above, `Target (ProjectId, Origin)` unique, `CiToken (Prefix)` unique.
-- **Storage budget:** a 10-minute run with 10 steps = 6 600 `RunSecond` rows; histograms ~0.2–2 KB each → ≤ ~15 MB/run worst case, typically far less. Retention job deletes per-second **histograms** older than 30 days (keeps percentiles + summary). Free tier = 32 GB → no risk at portfolio scale.
+- **Storage budget:** a 10-minute run with 10 steps = 6 600 `RunSecond` rows; histograms ~0.2–2 KB each → ≤ ~15 MB/run worst case, typically far less. Per-second **histograms** older than 30 days are emptied after a run ends (percentiles + summary stay, ADR-047). Free tier = 32 GB → no risk at portfolio scale.
 - **Free SQL compute:** writes happen only during runs, so the DB can auto-pause between runs. Do not add pollers that keep the DB awake 24/7 (watchdog only queries when non-terminal runs exist — it checks an in-memory flag set at run start/after restart).
 
 ### 7.3 Migrations policy
@@ -612,7 +612,7 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 
 ### 13.5 Cost control
 - **Azure Free Trial: $200 for 30 days (created 2026-12-08, ends ~2027-01-07), spending limit ON** (ADR-014). Nothing is charged beyond the credit; services are disabled after the trial unless upgraded.
-- Monthly run-rate (Sweden Central, retail prices checked 2026-12-09 via the Azure Retail Prices API): 2× B1 plans ≈ $26; VM `Standard_B2ats_v2` $0.00972/h ≈ **$7** if running 24/7 (+ Standard public IP ≈ $3–4, 30 GB StandardSSD ≈ $2–3); SQL free; storage/logs ≈ $1–3 → **≈ $40/month**, well inside the trial credit.
+- Monthly run-rate (Sweden Central, retail prices checked 2026-12-09 via the Azure Retail Prices API): 2× B1 plans ≈ $26; VM `Standard_B2ats_v2` $0.00972/h ≈ **$7** if running 24/7 (+ Standard public IP ≈ $3–4, 30 GB StandardSSD ≈ $2–3); SQL free; storage/logs ≈ $1–3 → **≈ $40/month**, well inside the trial credit. Since 2026-12-29 the VM is `Standard_D2ls_v5` (ADR-048): ≈ $66 if running 24/7, so ≈ **$100/month**, less with the nightly shutdown.
 - VM: **auto-shutdown at 23:00 UTC (01:00 Helsinki)** is configured; start it before working (`az vm start -g rg-coursesmith-prod -n vm-bp-agent-01`); deallocate when idle for days. (Extension E6: control plane starts/stops the VM on demand.)
 - If 1 GB RAM turns out too small for the agent: resize to `Standard_B2als_v2` (2 vCPU / 4 GB, $0.0389/h ≈ $28/month) — one command, VM restarts (ADR-028).
 - Log Analytics cap 0.1 GB/day; Slowshop telemetry sampling on during load tests (load tests generate a lot of request telemetry — set `SamplingRatio` explicitly, document it).
@@ -643,7 +643,7 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 | Storage | `stcoursesmithpv7002` | Standard_LRS, private; container **`dataprotection`** |
 | Log Analytics | `log-coursesmith-prod` | cap 0.1 GB/day, 30 days |
 | App Insights | `appi-coursesmith-prod` → platform (`app-breakpoint`); `appi-slowshop-prod` → Slowshop | both workspace-based on `log-coursesmith-prod` |
-| VM | **`vm-bp-agent-01`**, public IP **`57.174.224.32`** | Ubuntu 24.04 LTS (`Ubuntu2404`), **`Standard_B2ats_v2` (2 vCPU, 1 GB RAM, burstable)**, 30 GB StandardSSD, admin user `azureuser`, **SSH key only** (my `~/.ssh/id_ed25519`), **no managed identity**, auto-shutdown 23:00 UTC |
+| VM | **`vm-bp-agent-01`**, public IP **`57.174.224.32`** | Ubuntu 24.04 LTS (`Ubuntu2404`), **`Standard_D2ls_v5` (2 vCPU, 4 GB RAM, not burstable; since 2026-12-29, ADR-048; created as `Standard_B2ats_v2`)**, 30 GB StandardSSD, admin user `azureuser`, **SSH key only** (my `~/.ssh/id_ed25519`), **no managed identity**, auto-shutdown 23:00 UTC |
 | NSG | `vm-bp-agent-01NSG` | only inbound rule: `AllowSSHFromPavlo` TCP 22 from **88.148.151.79/32** (update when my IP changes); everything else denied by default |
 | Network | `vm-bp-agent-01VNET`, `vm-bp-agent-01VMNic`, `vm-bp-agent-01PublicIP` (Standard) | created by `az vm create` |
 
@@ -814,23 +814,25 @@ Created by `scripts/ops/create-alerts.sh` (idempotent: an existing rule is left 
 
 ## 17. Security checklist (must all be true before calling a feature done)
 
-- [ ] **Target verification** required before any traffic; re-checked at run start; expiry 30 days. [T]
-- [ ] **SSRF guard** at connect time on every connection (agent load + verifier); private/loopback/link-local/IMDS/WireServer/IPv6 equivalents blocked; DNS rebinding covered; no redirects. Table-driven tests for addresses. [T]
-- [ ] **Caps** enforced in control plane and agent; kill switch works. [T]
-- [ ] Owner isolation on every project-scoped query (global filter) + write-path checks; isolation integration test per resource. [T]
-- [ ] Authorization fallback policy = authenticated; anonymous endpoints explicitly marked (`/health/*`, `/r/*` shared API, login).
-- [ ] Cookie `HttpOnly`, `Secure`, `SameSite=Strict`; Data Protection keys persisted.
-- [ ] Antiforgery on unsafe SPA calls; CI/agent endpoints use bearer schemes and are **excluded from cookie auth** (no CSRF surface).
-- [ ] CI tokens and agent secrets: ≥ 256-bit random, shown once, stored as SHA-256 hash, constant-time comparison, revocable/rotatable; prefix stored for lookup.
-- [ ] Rate limiting: login, run start, verification, agent endpoints (per agent), CI endpoints (per token).
-- [ ] Input validation on all DTOs; body size limits (scenario ≤ 64 KB, metrics batch ≤ 1 MB gzip); header-name allowlist rules (FR-04 AC2).
-- [ ] Target headers marked secret: encrypted at rest (F-18), masked, never logged, never in shared reports or AI prompts.
-- [ ] Security headers on the SPA: HSTS, CSP (`default-src 'self'; connect-src 'self' wss:`), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
-- [ ] Secrets only in Key Vault / user-secrets / pipeline secret variables / VM env file with `0640`; secret scanning on GitHub.
-- [ ] Managed identity for Azure resources; VM without managed identity; least-privilege DB roles.
-- [ ] No PII/secrets in logs; ProblemDetails without stack traces in Production.
-- [ ] Dependency vulnerability scans in CI.
-- [ ] Audit log for run start/cancel, kill switch, agent and token management.
+Last full pass: 2026-12-29, every item checked against the code and its tests, the pipeline, the GitHub settings, and for the missing VM identity the live resource; the DB roles are taken from §13.6. A new feature is checked again before it is done.
+
+- [x] **Target verification** required before any traffic; re-checked at run start; expiry 30 days. [T]
+- [x] **SSRF guard** at connect time on every connection (agent load + verifier); private/loopback/link-local/IMDS/WireServer/IPv6 equivalents blocked; DNS rebinding covered; no redirects. Table-driven tests for addresses. [T]
+- [x] **Caps** enforced in control plane and agent; kill switch works. [T]
+- [x] Owner isolation on every project-scoped query (global filter) + write-path checks; isolation integration test per resource. [T]
+- [x] Authorization fallback policy = authenticated; anonymous endpoints explicitly marked (`/health/*`, `/r/*` shared API, login, antiforgery token, the static SPA).
+- [x] Cookie `HttpOnly`, `Secure`, `SameSite=Strict`; Data Protection keys persisted.
+- [x] Antiforgery on unsafe SPA calls; CI/agent endpoints use bearer schemes and are **excluded from cookie auth** (no CSRF surface).
+- [x] CI tokens and agent secrets: ≥ 256-bit random, shown once, stored as SHA-256 hash, constant-time comparison, revocable/rotatable; prefix stored for lookup.
+- [x] Rate limiting: login, run start, verification, agent endpoints (per agent), CI endpoints (per token).
+- [x] Input validation on all DTOs; body size limits (scenario ≤ 64 KB, metrics batch ≤ 4 MB after decompression, so a small gzip body cannot inflate past it); header-name allowlist rules (FR-04 AC2).
+- [x] Target headers marked secret: encrypted at rest (F-18), masked, never logged, never in shared reports or AI prompts.
+- [x] Security headers on the SPA: HSTS, CSP (`default-src 'self'; connect-src 'self'` + `img-src data:`, exact policy in `SecurityHeaders`, ADR-045), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
+- [x] Secrets only in Key Vault / user-secrets / pipeline secret variables / VM env file with `0640`; secret scanning on GitHub.
+- [x] Managed identity for Azure resources; VM without managed identity; least-privilege DB roles.
+- [x] No PII/secrets in logs; ProblemDetails without stack traces in Production.
+- [x] Dependency vulnerability scans in CI.
+- [x] Audit log for run start/cancel, kill switch, agent, user and token management, share links and baselines. [T]
 
 ---
 
@@ -912,10 +914,11 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M3 Engine + agent + lifecycle | ✅ | 2026-12-12: T3.1–T3.4 done; 320 .NET + 34 web tests green (incl. real agent ↔ real control plane end to end; deploy/rollback tested in a container). Prod: deployed by the pipeline; VM bootstrapped (`deploy/vm/bootstrap.sh`), agent `vm-bp-agent-01` registered and deployed manually (`deploy.sh`); DoD met: the "Slowshop smoke" run executed on the VM with per-second rows, cancel → `Cancelled`, a killed agent → `Failed(AgentLost)` by the watchdog. Still open: agent memory at cap load (§24) |
 | M4 Live view + report | ✅ | 2026-12-13: T4.1–T4.3 done; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Prod: deployed by the pipeline (migration `AddRunSummaries`); SignalR runs over WebSockets through App Service B1 (101, `RunPoint` every second, status changes without a reload); DoD met: a ramp run against Slowshop `/api/products/search?q=bamboo` (360 s → 200 VUs, think time 1 s, p95 < 500 ms, errors ≤ 1 %) broke at ~90 s (~50 VUs) into request timeouts, the report shows the capacity point, and its totals (requests, errors, seconds, peak VUs) match the chart data. For the demo: 300 s → 80 VUs puts the break mid-run instead of spending most of it on timeouts |
 | M5 CI gate + polish + ops | ✅ | 2026-12-14: **T5.1 code done** — CI tokens (table, create/list/revoke + UI tab), CI scheme (owner narrowed to one project), `/api/ci/runs` start/poll/cancel, `scripts/perf-gate.sh` (tested as a process against the real response records), pipeline stages `DeployAgent` (VM start + Environment `agents`) and `PerfGate`, parameter `slowshopRegression`; runbook `docs/runbooks/perf-gate.md`; 404 .NET + 52 web tests green. **T5.2 done** — baseline per scenario + comparison page (whole run and per step, > 10 % regressions flagged; ADR-039), App Insights link from an ended run to the target's portal Logs for its window (resource id on the target; ADR-040), share links (`/r/{token}`, hashed 256-bit token, one active per run, public allow-list view, token redacted from request telemetry; ADR-041); 447 .NET + 64 web tests green. **T5.3 done (code/docs)** — alerts scripted (`scripts/ops/create-alerts.sh`: agent offline edge-triggered with the nightly shutdown muted, 5xx metric alert, AgentLost; ADR-042), new structured logs for run end (verdict, trigger) and agent-restart AgentLost, KQL pack (9 queries, `docs/kql/`), `docs/runbooks/incident.md`, `docs/slowshop-bottlenecks.md` (its measured-results table is filled from real runs); 449 .NET + 64 web tests green. Production steps listed then: register the VM in Environment `agents`, set `BreakpointCiToken`/`PerfGateScenarioId`, push, demo fail/pass (FR-10 AC5); set the Slowshop App Insights resource id and check the link (§24); run `create-alerts.sh` and test the action group; run each KQL file once against real data; the incident drill (§16.5). **T5.4:** README written (§21.3 outline, Mermaid architecture diagram, links to every doc) + `docs/load-model.md`; then left: GIF/screenshots of a live run and the shared demo report link (placeholders commented out in the README), demo data in production (2 baseline runs, 1 failed CI run), then the demo script (§21.1) twice end to end (M5 DoD). **Production (2026-12-14):** VM registered in Environment `agents`, `BreakpointCiToken` (secret) and `PerfGateScenarioId` set; the pipeline starts the VM, deploys the agent and runs the gate. First gate runs failed on `ErrorRatePercent = 100` for a configuration reason: the scenario's step had **Expected status 500** since M2, so every HTTP 200 counted as an error (M3/M4 never looked at its verdict); cleared, profile kept as is (ADR-043). Gate demo: without the regression **Passed** (p95 294.1 ms, 0 % errors, ~95 req/s at ~56 VUs); with `slowshopRegression` p95 587.8 ms → **Failed** on `P95LatencyMs` (FR-10 AC5). Slowshop App Insights resource id set on its target, the telemetry link opens Logs; alerts created and the action group tested. **M5 done.** Not in the repo yet: the README's GIF and shared demo report link (still commented placeholders) and the measured table of `docs/slowshop-bottlenecks.md`; the incident drill stays M5-or-Phase-B (§16.5) |
+| Phase A gaps | ✅ (code) | 2026-12-29, branch `feat/close-phase-a-gaps`: security headers (ADR-045), F-18 secret headers (ADR-046), histogram retention (ADR-047), admin pages + kill switch in the header (§12.1), user creation audited, §17 checklist passed, §6.4 synced with the repo. 470 .NET + 81 web tests green; one API integration test failed once in one of three full passes and could not be reproduced (name not captured: a test that queues a second run right after a completed one). Checked in a browser against a local API, agent and Slowshop: no CSP violations, live charts over `wss:`, a stopped run and a refused start. **To check after the deploy:** the headers and the sign-in on production (the pinned Data Protection name signs everyone out once), and the first retention pass after a run |
 | Phase B items | ☐ | |
 
 ### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
-F-16 value extraction, F-17 DNS TXT, F-18 encrypted secret headers, F-19 open model (+ coordinated omission correction), F-20 agent telemetry, F-21 trend chart, F-22 open registration + quotas, F-23 report export, separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
+F-16 value extraction, F-17 DNS TXT, ~~F-18 encrypted secret headers~~ (done 2026-12-29), F-19 open model (+ coordinated omission correction), F-20 agent telemetry, F-21 trend chart, F-22 open registration + quotas, F-23 report export, separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
 
 ---
 
@@ -1030,6 +1033,10 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-042 | 2026-12-14 | Phase A operations use the telemetry that already exists (heartbeat requests, structured logs with stable properties, App Service metrics) instead of a custom `Meter`/`ActivitySource`; alerts are scripted with `az` (`scripts/ops/create-alerts.sh`). The agent-offline alert is edge-triggered (had heartbeats, then none for 5 min) with the nightly auto-shutdown suppressed; no availability test | custom metrics now; a level-triggered "no heartbeat for 5 min" alert; a standard availability test; Bicep for the alerts | the requests already carry every signal the MUST alerts need, at no extra ingestion; the VM is deallocated most of the day, so a level alert would email all night and teach me to ignore it; standard tests cost per execution while the health check is free; Bicep for all resources is planned after M5 (ADR-018), alerts move there with the rest |
 | ADR-043 | 2026-12-14 | The gate scenario "Slowshop smoke" keeps the profile it has in production: 30 s → 10 VUs, 60 s → 60 VUs (90 s planned), think time 500 ms, p95 < 500 ms, errors < 1 %, no expected status (any 2xx/3xx). Measured on 2026-12-14: healthy p95 294–348 ms, with `Demo__Regression` 588 ms | the 30 s + 90 s profile written in §15.2 before M5 | the separation between healthy and regressed was measured on this profile, and a longer stage at 60 VUs would raise both numbers and shrink the healthy margin under B1 noise; the gate also takes 30 s less per pipeline |
 | ADR-044 | 2026-12-14 | SPA visual system: semantic colour tokens (light + system dark) in `web/src/index.css` (Tailwind v4 `@theme`), Archivo variable font self-hosted as two woff2 subsets (latin, latin-ext) bundled by Vite, hand-drawn inline SVG icons, motion only in CSS + View Transitions API (`viewTransition` on router navigations), `prefers-reduced-motion` respected | an animation library (Motion/Framer), an icon package, Google Fonts CDN or `@fontsource` packages, keeping Tailwind's default slate/Inter-like look | no new npm packages (§0.2 rule 3); a font CDN would add a third-party request (privacy, and the planned CSP `default-src 'self'`, §17); the router and browser already animate page changes; one variable font file per subset covers every weight and width the UI uses (~90 KB each) |
+| ADR-045 | 2026-12-29 | Security headers on every response from one middleware: CSP `default-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`; HSTS one year for this host outside Development. Only Scalar (`/scalar`, Development) is exempt from the CSP | `connect-src 'self' wss:` (§17 before v1.10); headers in App Service configuration; a NuGet package | browsers match same-origin `wss:` with `'self'`, while a bare `wss:` would allow a WebSocket to any host; in code the headers are covered by tests and also apply locally; `no-referrer` because a shared report's URL is a credential (ADR-041) |
+| ADR-046 | 2026-12-29 | F-18 secret headers: `StepHeader` gains `isSecret` + `secretId`; the value is encrypted with ASP.NET Core Data Protection **in place, inside the definition JSON**, so the run snapshot (ADR-006) copies ciphertext. Decrypted only to validate on save/start and in the agent's job. The API never returns a secret, only its `secretId`, which a save sends back to keep it; keeping is refused when the target changed. The application name is pinned (`breakpoint`), keys stay in App Service's persisted `%HOME%` folder. An unreadable secret refuses the start with a clear message | a separate table of secrets; Key Vault per secret; returning the value to its owner; matching kept secrets by step position | no schema change and snapshots stay self-contained; Key Vault would add a call and cost per run for test tokens; a stolen session or a database copy must not yield the secret; positions change when steps are moved. The pinned name keeps secrets readable if the app's path changes; it signs every user out once when deployed |
+| ADR-047 | 2026-12-29 | Histogram retention: when the watchdog finds no active run left, it empties the `RunSecond` histograms of runs that ended more than 30 days ago (`Runs:HistogramRetentionDays`), one run at a time, and stops as soon as a new run is queued. The report is stored first; `Run.HistogramsPurgedAt` marks the run, whose summary is from then on the only source and is never recomputed or dropped. Per-second percentiles and counts stay, so charts, reports and comparisons keep working | a daily timer; deleting the rows; SQL Agent / an Azure job | a timer would wake the free serverless database every day for nothing (ADR-034), while after a run it is awake anyway; without the mark, a later summary format bump would silently recompute old reports from empty histograms |
+| ADR-048 | 2026-12-29 | Agent VM resized to `Standard_D2ls_v5` (2 vCPU, 4 GB, ≈ $0.091/h; replaces the size of ADR-028). `az vm start` fails with `AllocationFailed` when the region has no room for a size: check that before a demo or a deploy (`DeployAgent` starts the VM too) and resize with `az vm resize` if it lasts | wait for `Standard_B2ats_v2`; `Standard_B2als_v2` (also refused) | after two weeks deallocated, Sweden Central had no capacity for the Basv2 series, so no run could start; a deallocated VM reserves nothing. About 9× the hourly price of `B2ats_v2`, limited by the nightly shutdown; go back when capacity returns. Compare new runs with baselines from the old size with care |
 | ADR-029 | 2026-12-11 | Toolchain pinned in the repo: `global.json` (SDK 10.0.x, `rollForward: latestFeature`), `dotnet-ef` as a local tool (`.config/dotnet-tools.json`, 10.0.16) | global tools; unpinned SDK | same SDK/tool versions on the laptop and in the pipeline (`UseDotNet@2` with `useGlobalJson`, `dotnet tool restore`); a newer SDK on the machine (11.x) can't silently change the build |
 | ADR-014 | 2026-12-08 | Azure Free Trial ($200/30 days, spending limit ON) | Azure for Students; PAYG | Students offer rejected; no surprise charges; deadline ~2027-01-07 |
 | ADR-015 | 2026-12-08 | Region Sweden Central | cheapest region | < $1/month difference; EU data; SQL free offer region fixed per subscription |

@@ -33,6 +33,7 @@ public sealed partial class AgentApiController(
     AgentPresence presence,
     RunReports reports,
     RunLiveFeed liveFeed,
+    ScenarioSecrets secrets,
     IOptions<SafetyLimits> limits,
     IOptions<AgentsOptions> agentsOptions,
     TimeProvider clock,
@@ -166,6 +167,12 @@ public sealed partial class AgentApiController(
             return Problem(statusCode: StatusCodes.Status409Conflict, title: "The run was not started.");
         }
 
+        if (run.HistogramsPurgedAt is not null)
+        {
+            // Weeks after its end: storing the rows would drop a summary that can't be computed again (ADR-047).
+            return new ContinueResponse(false);
+        }
+
         var definition = JsonSerializer.Deserialize<ScenarioDefinition>(run.ScenarioSnapshot, ScenariosController.DefinitionJson)!;
         var rows = MetricsBatchReader.Read(
             run.Id, batch, definition.Steps.Count, run.PlannedDurationSeconds, limits.Value.MaxVirtualUsers, out var error);
@@ -224,6 +231,12 @@ public sealed partial class AgentApiController(
             if (run is null)
             {
                 return NotFound();
+            }
+
+            if (run.HistogramsPurgedAt is not null)
+            {
+                // Ended weeks ago, and its summary can't be computed again (ADR-047).
+                return NoContent();
             }
 
             run.AgentSaturated |= finished.AgentSaturated;
@@ -332,10 +345,20 @@ public sealed partial class AgentApiController(
 
         var assigned = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter]).AsNoTracking()
             .SingleAsync(r => r.Id == claimed[0], cancellationToken);
+        if (!secrets.TryReveal(assigned.ScenarioSnapshot, out var definition))
+        {
+            // Only if the key ring was lost after the start check: end this run, then look for the next one.
+            db.Runs.Attach(assigned);
+            RunStateMachine.Transition(
+                assigned, RunStatus.Failed, now, RunFailureReason.AgentError, "A secret header of the scenario could not be decrypted.");
+            await db.SaveChangesAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await TryAssignAsync(agentId, cancellationToken);
+        }
+
         LogAssigned(assigned.Id, agentId);
         // Raw SQL bypasses the SaveChanges broadcaster (ADR-036).
         await liveFeed.PublishStatusAsync(assigned, cancellationToken);
-        var definition = JsonSerializer.Deserialize<ScenarioDefinition>(assigned.ScenarioSnapshot, ScenariosController.DefinitionJson)!;
         return new AgentJob(assigned.Id, assigned.TargetOrigin, definition, limits.Value);
     }
 

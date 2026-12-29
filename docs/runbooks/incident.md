@@ -45,6 +45,7 @@ journalctl -u breakpoint-agent -n 100 --no-pager
 | What you see | Cause | Fix |
 |---|---|---|
 | VM deallocated | auto-shutdown at 23:00 UTC, or someone stopped it | `az vm start -g rg-coursesmith-prod -n vm-bp-agent-01`; the agent starts with the VM |
+| `az vm start` fails with `AllocationFailed` | the region has no capacity for this VM size | try again later, or move to another series: `az vm resize -g rg-coursesmith-prod -n vm-bp-agent-01 --size <size>`, which also starts it (ADR-048) |
 | SSH times out | your public IP changed (NSG rule `AllowSSHFromPavlo`) | update the NSG rule and ufw (`vm-setup.md` §1) |
 | `401` in the log | agent secret rotated, or the agent was disabled | admin agents list; rotate and paste the new `agent.env` (`vm-setup.md` §2) |
 | restarts every 5 s, "Invalid agent configuration" | `agent.env` empty or wrong | `sudoedit /etc/breakpoint-agent/agent.env` |

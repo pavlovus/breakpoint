@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 namespace Breakpoint.Api.Features.Scenarios;
 
 [ApiController]
-public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> limits, TimeProvider clock) : ControllerBase
+public sealed class ScenariosController(AppDbContext db, ScenarioSecrets secrets, IOptions<SafetyLimits> limits, TimeProvider clock) : ControllerBase
 {
     /// <summary>§17: a scenario body is small; anything bigger is refused before model binding reads it.</summary>
     public const int MaxRequestBytes = 64 * 1024;
@@ -49,7 +49,8 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
             return NotFound();
         }
 
-        if (await ValidateAsync(projectId, request, cancellationToken) is { } invalid)
+        var definition = secrets.Resolve(request.Definition, storedJson: null, AddDefinitionError);
+        if (await ValidateAsync(projectId, request.TargetId, definition, cancellationToken) is { } invalid)
         {
             return invalid;
         }
@@ -60,13 +61,13 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
             ProjectId = projectId,
             TargetId = request.TargetId,
             Name = request.Name.Trim(),
-            Definition = JsonSerializer.Serialize(request.Definition, DefinitionJson),
+            Definition = secrets.Serialize(definition!),
             CreatedAt = now,
             UpdatedAt = now,
         };
         db.Scenarios.Add(scenario);
         await db.SaveChangesAsync(cancellationToken);
-        return CreatedAtAction(nameof(Get), new { id = scenario.Id }, ToResponse(scenario, request.Definition!));
+        return CreatedAtAction(nameof(Get), new { id = scenario.Id }, ToResponse(scenario));
     }
 
     [HttpGet("api/scenarios/{id:guid}")]
@@ -75,7 +76,7 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
     public async Task<ActionResult<ScenarioResponse>> Get(Guid id, CancellationToken cancellationToken)
     {
         var scenario = await db.Scenarios.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, cancellationToken);
-        return scenario is null ? NotFound() : ToResponse(scenario, Deserialize(scenario.Definition));
+        return scenario is null ? NotFound() : ToResponse(scenario);
     }
 
     /// <summary>
@@ -101,14 +102,17 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
             return VersionConflict();
         }
 
-        if (await ValidateAsync(scenario.ProjectId, request, cancellationToken) is { } invalid)
+        // A secret belongs to the host it was entered for: with another target nothing stored may be kept (ADR-046).
+        var definition = secrets.Resolve(
+            request.Definition, request.TargetId == scenario.TargetId ? scenario.Definition : null, AddDefinitionError);
+        if (await ValidateAsync(scenario.ProjectId, request.TargetId, definition, cancellationToken) is { } invalid)
         {
             return invalid;
         }
 
         scenario.Name = request.Name.Trim();
         scenario.TargetId = request.TargetId;
-        scenario.Definition = JsonSerializer.Serialize(request.Definition, DefinitionJson);
+        scenario.Definition = secrets.Serialize(definition!);
         scenario.Version++;
         scenario.UpdatedAt = clock.GetUtcNow();
         try
@@ -120,7 +124,7 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
             return VersionConflict();
         }
 
-        return ToResponse(scenario, request.Definition!);
+        return ToResponse(scenario);
     }
 
     [HttpDelete("api/scenarios/{id:guid}")]
@@ -149,18 +153,22 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
         return deleted == 0 ? NotFound() : NoContent();
     }
 
-    private async Task<ActionResult?> ValidateAsync(Guid projectId, ScenarioRequest request, CancellationToken cancellationToken)
+    private void AddDefinitionError(string key, string message) =>
+        ModelState.AddModelError(key.Length == 0 ? "definition" : $"definition.{key}", message);
+
+    private async Task<ActionResult?> ValidateAsync(
+        Guid projectId, Guid targetId, ScenarioDefinition? definition, CancellationToken cancellationToken)
     {
-        foreach (var (key, messages) in ScenarioValidator.Validate(request.Definition, limits.Value))
+        foreach (var (key, messages) in ScenarioValidator.Validate(definition, limits.Value))
         {
             foreach (var message in messages)
             {
-                ModelState.AddModelError(key.Length == 0 ? "definition" : $"definition.{key}", message);
+                AddDefinitionError(key, message);
             }
         }
 
         // The target must be in the same project (and therefore, through the filter, owned by the caller).
-        if (!await db.Targets.AnyAsync(t => t.Id == request.TargetId && t.ProjectId == projectId, cancellationToken))
+        if (!await db.Targets.AnyAsync(t => t.Id == targetId && t.ProjectId == projectId, cancellationToken))
         {
             ModelState.AddModelError("targetId", "Choose a target of this project.");
         }
@@ -172,21 +180,21 @@ public sealed class ScenariosController(AppDbContext db, IOptions<SafetyLimits> 
         statusCode: StatusCodes.Status409Conflict,
         title: "The scenario was changed elsewhere. Reload it and apply your edits again.");
 
-    private static ScenarioDefinition Deserialize(string json) =>
-        JsonSerializer.Deserialize<ScenarioDefinition>(json, DefinitionJson)
-        ?? throw new InvalidOperationException("Stored scenario definition is null.");
-
-    private static ScenarioResponse ToResponse(Scenario scenario, ScenarioDefinition definition) => new(
-        scenario.Id,
-        scenario.ProjectId,
-        scenario.TargetId,
-        scenario.Name,
-        scenario.Version,
-        scenario.CreatedAt,
-        scenario.UpdatedAt,
-        definition.TotalDurationSeconds,
-        definition.PeakVirtualUsers,
-        definition);
+    private static ScenarioResponse ToResponse(Scenario scenario)
+    {
+        var definition = ScenarioSecrets.ReadMasked(scenario.Definition);
+        return new ScenarioResponse(
+            scenario.Id,
+            scenario.ProjectId,
+            scenario.TargetId,
+            scenario.Name,
+            scenario.Version,
+            scenario.CreatedAt,
+            scenario.UpdatedAt,
+            definition.TotalDurationSeconds,
+            definition.PeakVirtualUsers,
+            definition);
+    }
 }
 
 public sealed record ScenarioRequest(
