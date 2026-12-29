@@ -421,10 +421,12 @@ function ExtractionRow({ step, index, control, register, errors, onRemove }: Ext
         <input aria-label={`${label} name`} placeholder="token" className={`${inputClass} font-mono`} aria-invalid={!!errors?.name} {...register(`${path}.name`)} />
         <FieldError message={errors?.name?.message} />
       </div>
-      <select aria-label={`${label} source`} className={`${inputClass} w-auto`} {...register(`${path}.source`)}>
-        <option value="JsonBody">JSON body</option>
-        <option value="Header">Header</option>
-      </select>
+      <div className="w-32 shrink-0">
+        <select aria-label={`${label} source`} className={inputClass} {...register(`${path}.source`)}>
+          <option value="JsonBody">JSON body</option>
+          <option value="Header">Header</option>
+        </select>
+      </div>
       <div className="min-w-40 flex-1">
         <input
           aria-label={`${label} expression`}
