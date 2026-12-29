@@ -19,8 +19,9 @@ namespace Breakpoint.Api.Features.Reports;
 /// </summary>
 public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, TimeProvider clock)
 {
-    /// <summary>Bump when <see cref="RunReportContent"/> changes shape: older summaries are then recomputed on
-    /// read, except those of purged runs, which must stay readable (new members need a default).</summary>
+    /// <summary>Bump when <see cref="RunReportContent"/> changes what older runs would show: their summaries are then
+    /// recomputed on read, except those of purged runs, which must stay readable. A new member whose missing value (0,
+    /// null) is right for older runs needs no bump.</summary>
     public const int FormatVersion = 1;
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -102,6 +103,7 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
                 s.Timeouts,
                 s.ConnectionErrors,
                 s.BodyTooLarge,
+                s.ExtractionErrors,
                 s.StatusCodes,
                 s.Histogram,
             })
@@ -118,6 +120,7 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
             Timeouts = r.Timeouts,
             ConnectionErrors = r.ConnectionErrors,
             BodyTooLarge = r.BodyTooLarge,
+            ExtractionErrors = r.ExtractionErrors,
             StatusCodes = JsonSerializer.Deserialize<Dictionary<int, int>>(r.StatusCodes)!,
             Histogram = r.Histogram,
         });
@@ -172,6 +175,7 @@ public sealed record ReportStats(
     long Timeouts,
     long ConnectionErrors,
     long BodyTooLarge,
+    long ExtractionErrors,
     long Errors,
     double ErrorRatePercent,
     int Seconds,
@@ -189,7 +193,7 @@ public sealed record ReportStats(
     {
         ArgumentNullException.ThrowIfNull(s);
         return new ReportStats(
-            s.Requests, s.Successes, s.HttpErrors, s.Timeouts, s.ConnectionErrors, s.BodyTooLarge, s.Errors, Math.Round(s.ErrorRatePercent, 2),
+            s.Requests, s.Successes, s.HttpErrors, s.Timeouts, s.ConnectionErrors, s.BodyTooLarge, s.ExtractionErrors, s.Errors, Math.Round(s.ErrorRatePercent, 2),
             s.Seconds, Math.Round(s.AverageRequestsPerSecond, 1), s.MaxRequestsPerSecond, s.PeakVirtualUsers,
             RunsController.Milliseconds(s.P50Us), RunsController.Milliseconds(s.P90Us), RunsController.Milliseconds(s.P95Us),
             RunsController.Milliseconds(s.P99Us), RunsController.Milliseconds(s.MaxUs), s.StatusCodes);

@@ -120,7 +120,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
                 s.Second,
                 s.ActiveVirtualUsers,
                 s.Requests,
-                Errors = s.HttpErrors + s.Timeouts + s.ConnectionErrors,
+                Errors = s.HttpErrors + s.Timeouts + s.ConnectionErrors + s.ExtractionErrors,
                 s.P50Us,
                 s.P95Us,
                 s.P99Us,
@@ -210,6 +210,6 @@ public sealed record RunPoint(
     public static RunPoint From(RunSecond row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return Create(row.Second, row.ActiveVirtualUsers, row.Requests, row.HttpErrors + row.Timeouts + row.ConnectionErrors, row.P50Us, row.P95Us, row.P99Us, row.MaxUs);
+        return Create(row.Second, row.ActiveVirtualUsers, row.Requests, row.HttpErrors + row.Timeouts + row.ConnectionErrors + row.ExtractionErrors, row.P50Us, row.P95Us, row.P99Us, row.MaxUs);
     }
 }

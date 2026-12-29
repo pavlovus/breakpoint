@@ -262,6 +262,8 @@ public sealed class AgentProtocolTests(SqlServerFixture sql)
         return new()
         {
             { "counts don't add up", [valid[0] with { Requests = 11 }, valid[1]] },
+            { "extraction errors not in the total", [valid[0] with { ExtractionErrors = 1 }, valid[1]] },
+            { "negative extraction errors", [valid[0] with { ExtractionErrors = -1, Successes = 11 }, valid[1]] },
             { "histogram mismatch", [valid[0] with { Histogram = RunHarness.Second(0, requests: 3)[0].Histogram }, valid[1]] },
             { "unknown step", [valid[0], valid[1] with { StepIndex = 5 }] },
             { "missing step", [valid[0]] },

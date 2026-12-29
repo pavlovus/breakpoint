@@ -73,6 +73,24 @@ public sealed class ReportsTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task Missing_values_are_errors_in_the_report_and_the_chart()
+    {
+        await using var h = await RunHarness.StartAsync(sql);
+        var (agent, runId) = await StartedRunAsync(h);
+        var rows = RunHarness.Second(0);
+        rows[0] = rows[0] with { Successes = 6, ExtractionErrors = 4 };
+        (await agent.MetricsAsync(runId, 0, rows)).EnsureSuccessStatusCode();
+        (await agent.FinishedAsync(runId, RunEndReason.Completed)).EnsureSuccessStatusCode();
+
+        var body = await (await ReportResponseAsync(h.User, runId)).Content.ReadAsStringAsync(Ct);
+        var series = await h.User.GetFromJsonAsync<RunHarness.PointDto[]>($"/api/runs/{runId}/series", RunHarness.Json, Ct);
+
+        Assert.Contains("\"extractionErrors\":4", body, StringComparison.Ordinal);
+        Assert.Contains("\"kind\":\"ExtractionError\"", body, StringComparison.Ordinal);
+        Assert.Equal((20, 4, 20.0), (series![0].Requests, series[0].Errors, series[0].ErrorRatePercent));
+    }
+
+    [Fact]
     public async Task A_completed_run_over_its_thresholds_fails_and_says_what_was_breached()
     {
         await using var h = await RunHarness.StartAsync(sql);

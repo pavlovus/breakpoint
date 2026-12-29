@@ -37,7 +37,7 @@ public static class MetricsBatchReader
         {
             var total = new LatencyHistogram();
             var totalCodes = new Dictionary<int, int>();
-            int requests = 0, successes = 0, httpErrors = 0, timeouts = 0, connectionErrors = 0, bodyTooLarge = 0, activeVirtualUsers = 0;
+            int requests = 0, successes = 0, httpErrors = 0, timeouts = 0, connectionErrors = 0, bodyTooLarge = 0, extractionErrors = 0, activeVirtualUsers = 0;
 
             foreach (var step in second.OrderBy(s => s.StepIndex))
             {
@@ -70,6 +70,7 @@ public static class MetricsBatchReader
                 timeouts += step.Timeouts;
                 connectionErrors += step.ConnectionErrors;
                 bodyTooLarge += step.BodyTooLarge;
+                extractionErrors += step.ExtractionErrors;
                 activeVirtualUsers = Math.Max(activeVirtualUsers, step.ActiveVirtualUsers);
             }
 
@@ -84,6 +85,7 @@ public static class MetricsBatchReader
                 Timeouts = timeouts,
                 ConnectionErrors = connectionErrors,
                 BodyTooLarge = bodyTooLarge,
+                ExtractionErrors = extractionErrors,
             };
             rows.Add(ToRow(runId, RunSecond.AllSteps, all, total, totalCodes));
         }
@@ -131,8 +133,8 @@ public static class MetricsBatchReader
                 return $"Second {row.Second}, step {row.StepIndex}: request count is out of range.";
             }
 
-            if (row.Successes < 0 || row.HttpErrors < 0 || row.Timeouts < 0 || row.ConnectionErrors < 0 || row.BodyTooLarge < 0
-                || (long)row.Successes + row.HttpErrors + row.Timeouts + row.ConnectionErrors + row.BodyTooLarge != row.Requests)
+            if (row.Successes < 0 || row.HttpErrors < 0 || row.Timeouts < 0 || row.ConnectionErrors < 0 || row.BodyTooLarge < 0 || row.ExtractionErrors < 0
+                || (long)row.Successes + row.HttpErrors + row.Timeouts + row.ConnectionErrors + row.BodyTooLarge + row.ExtractionErrors != row.Requests)
             {
                 return $"Second {row.Second}, step {row.StepIndex}: outcome counts don't add up to the request count.";
             }
@@ -167,6 +169,7 @@ public static class MetricsBatchReader
         Timeouts = source.Timeouts,
         ConnectionErrors = source.ConnectionErrors,
         BodyTooLarge = source.BodyTooLarge,
+        ExtractionErrors = source.ExtractionErrors,
         // ≤ 60 s in µs always fits an int.
         P50Us = (int)histogram.ValueAtPercentile(50),
         P95Us = (int)histogram.ValueAtPercentile(95),

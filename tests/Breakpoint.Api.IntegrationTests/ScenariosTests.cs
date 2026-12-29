@@ -65,6 +65,37 @@ public sealed class ScenariosTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task Extractions_are_stored_by_name_and_checked()
+    {
+        await using var factory = new ApiFactory(sql.ConnectionString);
+        var (client, _) = await factory.LoginAsNewUserAsync();
+        using var _client = client;
+        var (projectId, targetId) = await CreateProjectWithTargetAsync(client);
+        object Body(string placeholder) => new
+        {
+            name = "Login flow",
+            targetId,
+            definition = new
+            {
+                steps = new object[]
+                {
+                    new { name = "Login", method = "POST", path = "/login", extract = new[] { new { name = "token", source = "JsonBody", expression = "data.token" } } },
+                    new { name = "Use", method = "GET", path = $"/me?t={placeholder}" },
+                },
+                stages = new[] { new { durationSeconds = 10, targetVirtualUsers = 1 } },
+            },
+        };
+
+        var created = await client.PostAsJsonAsync($"/api/projects/{projectId}/scenarios", Body("{{token}}"), Ct);
+        var refused = await client.PostAsJsonAsync($"/api/projects/{projectId}/scenarios", Body("{{other}}"), Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Contains("""{"name":"token","source":"JsonBody","expression":"data.token"}""", await created.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("definition.steps[1].path", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Caps_come_from_configuration()
     {
         await using var factory = new ApiFactory(sql.ConnectionString, new Dictionary<string, string?> { ["Safety:MaxVirtualUsers"] = "10" });

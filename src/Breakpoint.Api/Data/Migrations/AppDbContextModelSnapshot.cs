@@ -409,6 +409,9 @@ namespace Breakpoint.Api.Data.Migrations
                     b.Property<int>("ConnectionErrors")
                         .HasColumnType("int");
 
+                    b.Property<int>("ExtractionErrors")
+                        .HasColumnType("int");
+
                     b.Property<byte[]>("Histogram")
                         .IsRequired()
                         .HasColumnType("varbinary(max)");
