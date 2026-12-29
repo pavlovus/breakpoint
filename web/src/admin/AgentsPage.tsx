@@ -73,7 +73,7 @@ export function AgentsPage() {
                 <tr key={a.id} className={table.row}>
                   <th scope="row" className={`${table.td} text-left font-medium text-ink`}>
                     {a.name}
-                    <span className="mt-0.5 block text-xs font-normal text-muted">{[a.region, a.version].filter(Boolean).join(', ')}</span>
+                    <span className="mt-0.5 block text-xs font-normal text-muted">{[a.region, shortVersion(a.version)].filter(Boolean).join(', ')}</span>
                   </th>
                   <td className={table.td}><AgentStatus agent={a} /></td>
                   {/* An offline agent's last numbers say nothing about now. */}
@@ -124,6 +124,9 @@ export function AgentsPage() {
     </div>
   )
 }
+
+/** "1.0.0+<40-character commit>" with the commit cut to 7, as git shows it. */
+const shortVersion = (version: string | null) => version?.replace(/(\+[0-9a-f]{7})[0-9a-f]+$/, '$1')
 
 function AgentStatus({ agent }: { agent: Agent }) {
   if (!agent.isEnabled) return <Badge tone="neutral">Disabled</Badge>

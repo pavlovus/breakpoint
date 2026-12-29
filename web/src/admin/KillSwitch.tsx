@@ -14,7 +14,7 @@ export function KillSwitch() {
       {set.isError ? <span role="alert" className="max-w-64 text-xs text-fail">{errorMessage(set.error)}</span> : null}
       {on ? (
         <>
-          <span role="status" className="text-xs font-medium text-fail">
+          <span role="status" className="w-full text-xs font-medium text-fail sm:w-auto">
             All traffic is stopped
           </span>
           <Button

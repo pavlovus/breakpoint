@@ -9,7 +9,7 @@ import { detailPairs } from './audit'
 
 const online: Agent = {
   id: 'a1', name: 'vm-1', region: 'swedencentral', isEnabled: true, online: true, lastHeartbeatAt: '2026-12-29T10:00:00Z',
-  version: '1.0.0', cpuPercent: 12.4, memoryMb: 210, openSockets: 34, currentRunId: null,
+  version: '1.0.0+d6572d47a6ccee4de320506affae9d5d5d46458a', cpuPercent: 12.4, memoryMb: 210, openSockets: 34, currentRunId: null,
 }
 const disabled: Agent = { ...online, id: 'a2', name: 'vm-2', isEnabled: false, online: false }
 const offline: Agent = { ...online, id: 'a3', name: 'vm-3', online: false }
@@ -72,6 +72,7 @@ describe('administration', () => {
 
     await screen.findByText('Online')
     expect(within(rowOf('vm-1')).getByText('12 %')).toBeTruthy()
+    expect(within(rowOf('vm-1')).getByText('swedencentral, 1.0.0+d6572d4')).toBeTruthy()
     expect(within(rowOf('vm-2')).getByText('Disabled')).toBeTruthy()
     expect(within(rowOf('vm-3')).getByText('Offline')).toBeTruthy()
     expect(within(rowOf('vm-3')).queryByText('12 %')).toBeNull()
