@@ -94,4 +94,67 @@ describe('ScenarioPage', () => {
     await waitFor(() => expect(sent).toBeDefined())
     expect(sent).toMatchObject({ name: 'Browse v2', targetId: 't1', version: 3 })
   })
+
+  describe('secret headers', () => {
+    const withHeader = (secretId: string): Scenario => {
+      const definition = defaultDefinition()
+      definition.steps[0]!.headers = [{ name: 'Authorization', value: '', isSecret: true, secretId }]
+      return { ...scenario, definition }
+    }
+
+    function stubSecrets(sent: { headers: unknown }[]) {
+      stubFetch({
+        '/api/auth/me': { status: 200, body: { id: 'u', email: 'u@x.y', displayName: 'U', roles: ['User'] } },
+        'GET /api/scenarios/s1': { status: 200, body: withHeader('id-1') },
+        '/api/projects/p1/targets': { status: 200, body: [target] },
+        'PUT /api/scenarios/s1': (init) => {
+          const body = JSON.parse(String(init?.body)) as Scenario
+          sent.push({ headers: body.definition.steps[0]!.headers })
+          return { status: 200, body: { ...withHeader('id-2'), version: 4 } }
+        },
+      })
+    }
+
+    const valueInput = async () => (await screen.findByLabelText('Step 1 header 1 value')) as HTMLInputElement
+
+    it('replaces a stored secret and forgets the typed value once it is saved', async () => {
+      const sent: { headers: unknown }[] = []
+      stubSecrets(sent)
+      renderEditor()
+
+      const input = await valueInput()
+      expect(input.type).toBe('password')
+      expect(input.placeholder).toMatch(/^Saved/)
+      fireEvent.input(input, { target: { value: 'Bearer typed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(await screen.findByText('Saved as version 4.')).toBeDefined()
+      expect(sent).toEqual([{ headers: [{ name: 'Authorization', value: 'Bearer typed', isSecret: true, secretId: 'id-1' }] }])
+      await waitFor(async () => expect((await valueInput()).value).toBe(''))
+      expect(screen.queryByText('Unsaved changes')).toBeNull()
+
+      // The next save keeps it under the id the server just gave.
+      fireEvent.input(screen.getByLabelText('Scenario name'), { target: { value: 'Renamed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(sent).toHaveLength(2))
+      expect(sent[1]).toEqual({ headers: [{ name: 'Authorization', value: '', isSecret: true, secretId: 'id-2' }] })
+    })
+
+    it('starts over with an empty, readable value when "Secret" is unticked', async () => {
+      const sent: { headers: unknown }[] = []
+      stubSecrets(sent)
+      renderEditor()
+
+      await valueInput()
+      const secret = screen.getByLabelText('Step 1 header 1 is secret')
+      fireEvent.click(secret)
+      await waitFor(async () => expect((await valueInput()).type).toBe('text'))
+      fireEvent.click(secret)
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      // Ticked again, but the stored secret is gone for good: a value is required.
+      expect(await screen.findByText('Enter the secret value.')).toBeDefined()
+      expect(sent).toEqual([])
+    })
+  })
 })

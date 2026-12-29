@@ -31,7 +31,10 @@ export function pathError(path: string): string | undefined {
 const headerSchema = z.object({
   name: z.string().regex(HEADER_TOKEN, 'Invalid header name.').refine((n) => !FORBIDDEN_HEADERS.has(n.toLowerCase()), 'Set by Breakpoint; cannot be overridden.'),
   value: z.string().max(4096, 'At most 4096 characters.').refine((v) => !/[\r\n]/.test(v), 'No line breaks.'),
-})
+  isSecret: z.boolean(),
+  /** Set for a stored secret, whose value the API never returns: saving it with an empty value keeps it (ADR-046). */
+  secretId: z.string().nullable(),
+}).refine((h) => !h.isSecret || h.value !== '' || h.secretId !== null, { message: 'Enter the secret value.', path: ['value'] })
 
 const stepSchema = z.object({
   name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
@@ -88,6 +91,8 @@ export const scenarioFormSchema = z.object({
 export type ScenarioForm = z.infer<typeof scenarioFormSchema>
 export type StepForm = ScenarioForm['definition']['steps'][number]
 
+export const newHeader = (): StepForm['headers'][number] => ({ name: '', value: '', isSecret: false, secretId: null })
+
 export const newStep = (): StepForm => ({ name: 'Home page', method: 'GET', path: '/', headers: [], body: '', expectedStatus: '', thinkTimeMs: 0 })
 
 const fromOptional = (s: string): number | null => (s.trim() === '' ? null : Number(s))
@@ -102,7 +107,7 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
         name: s.name,
         method: s.method,
         path: s.path,
-        headers: s.headers ?? [],
+        headers: (s.headers ?? []).map((h) => ({ name: h.name, value: h.value, isSecret: h.isSecret ?? false, secretId: h.secretId ?? null })),
         body: s.body ?? '',
         expectedStatus: toOptional(s.expectedStatus),
         thinkTimeMs: s.thinkTimeMs,
@@ -128,7 +133,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       name: s.name.trim(),
       method: s.method,
       path: s.path,
-      headers: s.headers,
+      headers: s.headers.map((h) => (h.isSecret ? h : { name: h.name, value: h.value })),
       body: s.body === '' ? null : s.body,
       expectedStatus: fromOptional(s.expectedStatus),
       thinkTimeMs: s.thinkTimeMs,

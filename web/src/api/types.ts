@@ -25,11 +25,19 @@ export interface Target {
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
+/** A secret header arrives with an empty value; `secretId` sent back with an empty value keeps it (ADR-046). */
+export interface StepHeader {
+  name: string
+  value: string
+  isSecret?: boolean
+  secretId?: string | null
+}
+
 export interface ScenarioStep {
   name: string
   method: HttpMethod
   path: string
-  headers: { name: string; value: string }[]
+  headers: StepHeader[]
   body: string | null
   expectedStatus: number | null
   thinkTimeMs: number

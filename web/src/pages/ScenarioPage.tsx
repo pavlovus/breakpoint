@@ -1,13 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMemo, useState, type ReactNode } from 'react'
-import { useFieldArray, useForm, useWatch, type Control, type FieldErrors, type Path, type UseFormRegister } from 'react-hook-form'
+import { useFieldArray, useForm, useWatch, type Control, type FieldErrors, type Path, type UseFormRegister, type UseFormSetValue } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { useDeleteScenario, useScenario, useStartRun, useTargets, useUpdateScenario } from '../api/hooks'
 import { errorMessage } from '../components/format'
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, PlayIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { Alert, BackLink, Button, Card, Field, FieldMessage, inputClass, pageTitleClass, QueryState, TargetStatusBadge, textLinkClass } from '../components/ui'
-import { METHODS, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
+import { METHODS, newHeader, newStep, scenarioFormSchema, toDefinition, toForm, toFormPath, type ScenarioForm } from '../scenarios/form'
 import { LoadProfileChart } from '../scenarios/LoadProfileChart'
 
 /** /scenarios/:id: steps, load profile with live preview, thresholds, timeout (FR-04 AC4). */
@@ -34,7 +34,7 @@ function ScenarioEditor({ id }: { id: string }) {
   const [conflict, setConflict] = useState(false)
 
   const values = useMemo(() => toForm(data.name, data.targetId, data.definition), [data])
-  const { register, control, handleSubmit, setError, reset, formState } = useForm<ScenarioForm>({
+  const { register, control, handleSubmit, setError, setValue, reset, resetField, formState } = useForm<ScenarioForm>({
     resolver: zodResolver(scenarioFormSchema),
     values,
     // A background refetch must not wipe what the user is typing.
@@ -53,6 +53,14 @@ function ScenarioEditor({ id }: { id: string }) {
     update.mutate(
       { name: form.name.trim(), targetId: form.targetId, definition: toDefinition(form), version: data.version },
       {
+        onSuccess: () => {
+          // The answer has no secret values, and keepDirtyValues would leave the typed ones in the form.
+          form.definition.steps.forEach((step, i) =>
+            step.headers.forEach((header, h) => {
+              if (header.isSecret) resetField(`definition.steps.${i}.headers.${h}.value`, { defaultValue: '' })
+            }),
+          )
+        },
         onError: (error) => {
           if (error instanceof ApiError && error.status === 409) {
             setConflict(true)
@@ -148,6 +156,7 @@ function ScenarioEditor({ id }: { id: string }) {
               count={steps.fields.length}
               control={control}
               register={register}
+              setValue={setValue}
               errors={errors}
               onMove={(to) => steps.move(index, to)}
               onRemove={() => steps.remove(index)}
@@ -266,12 +275,13 @@ interface StepEditorProps {
   count: number
   control: Control<ScenarioForm>
   register: UseFormRegister<ScenarioForm>
+  setValue: UseFormSetValue<ScenarioForm>
   errors: FieldErrors<ScenarioForm>
   onMove: (to: number) => void
   onRemove: () => void
 }
 
-function StepEditor({ index, count, control, register, errors, onMove, onRemove }: StepEditorProps) {
+function StepEditor({ index, count, control, register, setValue, errors, onMove, onRemove }: StepEditorProps) {
   const headers = useFieldArray({ control, name: `definition.steps.${index}.headers` })
   const method = useWatch({ control, name: `definition.steps.${index}.method` })
   const e = errors.definition?.steps?.[index]
@@ -313,20 +323,19 @@ function StepEditor({ index, count, control, register, errors, onMove, onRemove 
 
         <div className="mt-4 space-y-2">
           {headers.fields.map((field, h) => (
-            <div key={field.id} className="flex animate-rise items-start gap-2">
-              <div className="w-1/3">
-                <input aria-label={`Step ${index + 1} header ${h + 1} name`} placeholder="Header" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.name`)} />
-                <FieldError message={e?.headers?.[h]?.name?.message} />
-              </div>
-              <div className="flex-1">
-                <input aria-label={`Step ${index + 1} header ${h + 1} value`} placeholder="Value" className={`${inputClass} font-mono`} {...register(`definition.steps.${index}.headers.${h}.value`)} />
-                <FieldError message={e?.headers?.[h]?.value?.message} />
-              </div>
-              <Button variant="ghost" onClick={() => headers.remove(h)} aria-label={`Remove header ${h + 1}`}>Remove</Button>
-            </div>
+            <HeaderRow
+              key={field.id}
+              step={index}
+              index={h}
+              control={control}
+              register={register}
+              setValue={setValue}
+              errors={e?.headers?.[h]}
+              onRemove={() => headers.remove(h)}
+            />
           ))}
           <FieldError message={e?.headers?.root?.message ?? e?.headers?.message} />
-          <Button variant="ghost" className="-ml-2" disabled={headers.fields.length >= 10} onClick={() => headers.append({ name: '', value: '' })}><PlusIcon />Header</Button>
+          <Button variant="ghost" className="-ml-2" disabled={headers.fields.length >= 10} onClick={() => headers.append(newHeader())}><PlusIcon />Header</Button>
         </div>
 
         {method !== 'GET' && method !== 'DELETE' ? (
@@ -336,5 +345,60 @@ function StepEditor({ index, count, control, register, errors, onMove, onRemove 
         ) : null}
       </fieldset>
     </li>
+  )
+}
+
+interface HeaderRowProps {
+  step: number
+  index: number
+  control: Control<ScenarioForm>
+  register: UseFormRegister<ScenarioForm>
+  setValue: UseFormSetValue<ScenarioForm>
+  errors?: { name?: { message?: string }; value?: { message?: string } }
+  onRemove: () => void
+}
+
+/** Name, value, and whether the value is a secret: stored encrypted and never shown again (F-18). */
+function HeaderRow({ step, index, control, register, setValue, errors, onRemove }: HeaderRowProps) {
+  const path = `definition.steps.${step}.headers.${index}` as const
+  const isSecret = useWatch({ control, name: `${path}.isSecret` })
+  const stored = useWatch({ control, name: `${path}.secretId` }) !== null
+  const label = `Step ${step + 1} header ${index + 1}`
+
+  return (
+    <div className="flex animate-rise flex-wrap items-start gap-2">
+      <div className="w-1/3">
+        <input aria-label={`${label} name`} placeholder="Header" className={`${inputClass} font-mono`} aria-invalid={!!errors?.name} {...register(`${path}.name`)} />
+        <FieldError message={errors?.name?.message} />
+      </div>
+      <div className="min-w-40 flex-1">
+        <input
+          aria-label={`${label} value`}
+          type={isSecret ? 'password' : 'text'}
+          // A target's token is not this site's password: keep password managers from offering or saving one.
+          autoComplete={isSecret ? 'new-password' : 'off'}
+          placeholder={isSecret && stored ? 'Saved. Type to replace it' : 'Value'}
+          className={`${inputClass} font-mono`}
+          aria-invalid={!!errors?.value}
+          {...register(`${path}.value`)}
+        />
+        <FieldError message={errors?.value?.message} />
+      </div>
+      <label className="flex h-9 cursor-pointer items-center gap-1.5 text-sm text-ink-soft" title="Stored encrypted and never shown again">
+        <input
+          type="checkbox"
+          aria-label={`${label} is secret`}
+          className="accent-ink"
+          {...register(`${path}.isSecret`, {
+            // A stored secret can't become readable: unticking it starts over with an empty value.
+            onChange: (event: { target: { checked: boolean } }) => {
+              if (!event.target.checked && stored) setValue(`${path}.secretId`, null, { shouldDirty: true })
+            },
+          })}
+        />
+        Secret
+      </label>
+      <Button variant="ghost" onClick={onRemove} aria-label={`Remove header ${index + 1}`}>Remove</Button>
+    </div>
   )
 }
