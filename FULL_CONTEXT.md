@@ -278,7 +278,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
  Browser (React SPA) ───►│ Breakpoint.Api  (control plane, one deployable)                                         │
    ▲  REST + cookies     │  - Controllers: auth, projects, targets, scenarios, runs, reports, ci, agent, admin     │
    └── SignalR (live) ◄──│  - SignalR hub /hubs/runs                                                               │
-                         │  - BackgroundServices: RunWatchdog, VerificationExpiry                                   │
+                         │  - BackgroundService: RunWatchdog (also histogram retention, ADR-047)                     │
  Azure DevOps ──────────►│  - /api/ci/* (Bearer CI token)          - serves SPA from wwwroot                       │
   (perf-gate.sh)         └───────────────┬───────────────────────────────┬──────────────────────────────────────────┘
                                          │ EF Core (managed identity)    │ OTel → App Insights (appi-coursesmith-prod)
@@ -353,17 +353,18 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 /src
   Breakpoint.Api/                 # control plane
     Features/                     # vertical slices
-      Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Ci/  Agents/  Admin/
-    Hubs/RunsHub.cs
-    Background/RunWatchdog.cs  Background/VerificationExpiry.cs
+      Auth/  Projects/  Targets/  Scenarios/  Runs/  Reports/  Sharing/  Ci/  Agents/  Admin/
+                                  # Runs/ also holds RunsHub, RunWatchdog and HistogramRetention; verification expiry is
+                                  #   computed on read and checked at run start, so it needs no background service
     Data/AppDbContext.cs  Data/Entities/  Data/Configurations/  Data/Migrations/  Data/DesignTimeDbContextFactory.cs
-    Infrastructure/               # auth handlers (CI token, agent key), options, telemetry
+    Infrastructure/               # cookie auth + antiforgery, security headers, audit log, kill switch, seeder, telemetry
     Program.cs
   Breakpoint.Contracts/           # DTOs of the agent protocol + scenario model (shared Api ↔ Agent)
-  Breakpoint.Engine/              # pure library: Scheduler, VirtualUser, HttpExecutor, LatencyHistogram,
-                                  #   MetricsAggregator, Safety/AddressGuard, Safety/RateLimiter,
-                                  #   Analysis/ (RunAnalyzer, CapacityAnalyzer, ReportSentence)
-  Breakpoint.Agent/               # Worker Service: AgentLoop (pull), RunExecutor, Heartbeat, ControlPlaneClient
+  Breakpoint.Engine/              # pure library: Execution/ (LoadProfile, LoadRunner, VirtualUser, RequestRateLimiter),
+                                  #   Metrics/ (LatencyHistogram, MetricsRecorder), Safety/ (AddressGuard, GuardedConnect),
+                                  #   Scenarios/ (ScenarioValidator),
+                                  #   Analysis/ (RunAnalyzer, CapacityAnalyzer, RunComparison, ReportSentence)
+  Breakpoint.Agent/               # Worker Service: AgentWorker (pull loop), RunExecutor, AgentStatus (heartbeat), ControlPlaneClient
   Slowshop.Api/                   # demo target
 /web                              # React SPA (built into Breakpoint.Api/wwwroot)
 /tests
@@ -371,7 +372,6 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   Breakpoint.Agent.Tests/         # executor vs TestTargetServer (accuracy, timeouts, cancellation, caps)
   Breakpoint.Api.IntegrationTests/ # auth, isolation, verification, run lifecycle, CI tokens, watchdog, ingestion idempotency
   Slowshop.Api.IntegrationTests/  # endpoints, regression parity (same data, only slower), verification file
-  # Test projects are created together with their first test (Engine.Tests in M2, Agent.Tests in M3).
 /pipelines
   azure-pipelines.yml             # Build → Deploy → DeployAgent → PerfGate (one file; the gate is one script step)
 /deploy/vm
@@ -380,9 +380,9 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
   (no limits.conf: PAM limits don't apply to systemd services; LimitNOFILE is in the unit)
 /scripts
   perf-gate.sh  publish-agent.sh  sql/grant-managed-identity.sql  ops/create-alerts.sh
-/infra                            # Bicep mirroring the real resources (after M5, ADR-018)
 /docs
-  adr/  runbooks/  kql/  postmortems/  slowshop-bottlenecks.md  load-model.md   (architecture diagram: README, Mermaid)
+  runbooks/  kql/  slowshop-bottlenecks.md  load-model.md   (architecture diagram: README, Mermaid; ADRs: §22)
+# Phase B adds: /infra (Bicep mirroring the real resources, ADR-018), /docs/postmortems (after the incident drill, §16.5)
 ```
 
 ---
