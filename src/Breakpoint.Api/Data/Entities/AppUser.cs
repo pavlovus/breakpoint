@@ -13,4 +13,13 @@ public sealed class AppUser : IdentityUser<Guid>
     }
 
     public required string DisplayName { get; set; }
+
+    /// <summary>
+    /// Switched off by an administrator, as opposed to locked for some minutes after wrong passwords: that one anybody
+    /// can cause, so only this one stops CI tokens and runs.
+    /// </summary>
+    public bool IsDisabled => LockoutEnd == DisabledUntil;
+
+    /// <summary>Identity's own lockout, without an end.</summary>
+    public static readonly DateTimeOffset DisabledUntil = DateTimeOffset.MaxValue;
 }

@@ -32,7 +32,7 @@ public sealed partial class AdminPlatformController(
         {
             var now = clock.GetUtcNow();
             await killSwitch.SetAsync(db, request.Enabled, cancellationToken);
-            var stopped = request.Enabled ? await StopActiveRunsAsync(now, cancellationToken) : 0;
+            var stopped = request.Enabled ? await ActiveRuns.StageStopAsync(db.Runs, now, cancellationToken) : 0;
             AuditLog.Add(db, now, adminId, "killswitch.set", nameof(PlatformSetting), Guid.Empty, new { request.Enabled, stoppedRuns = stopped });
             try
             {
@@ -60,27 +60,6 @@ public sealed partial class AdminPlatformController(
             .Select(a => new AuditEntryResponse(a.Id, a.At, a.UserId, a.Action, a.EntityType, a.EntityId, a.Details))
             .ToListAsync(cancellationToken);
         return new AuditPage(items, page, pageSize, total);
-    }
-
-    /// <summary>Queued runs are cancelled; assigned/running ones get CancelRequested (their agents also get continue=false).</summary>
-    private async Task<int> StopActiveRunsAsync(DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var active = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter])
-            .Where(r => RunStateMachine.ActiveStatuses.Contains(r.Status))
-            .ToListAsync(cancellationToken);
-        foreach (var run in active)
-        {
-            if (run.Status == RunStatus.Queued)
-            {
-                RunStateMachine.Transition(run, RunStatus.Cancelled, now);
-            }
-            else
-            {
-                run.CancelRequested = true;
-            }
-        }
-
-        return active.Count;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Admin {AdminId} set the kill switch to {Enabled}; {Runs} active run(s) stopped")]

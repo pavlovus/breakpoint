@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Breakpoint.Api.Data;
+using Breakpoint.Api.Data.Entities;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -46,7 +47,7 @@ public sealed class CiTokenAuthenticationHandler(
         // No caller yet, so no owner to filter by: the token itself decides whose data this is.
         var token = await db.CiTokens.IgnoreQueryFilters([AppDbContext.OwnerFilter]).AsNoTracking()
             .Where(t => t.Prefix == tokenPrefix)
-            .Select(t => new { t.Id, t.ProjectId, t.SecretHash, t.RevokedAt, t.LastUsedAt, t.Project.OwnerId })
+            .Select(t => new { t.Id, t.ProjectId, t.SecretHash, t.RevokedAt, t.LastUsedAt, t.Project.OwnerId, OwnerDisabled = db.Users.Any(u => u.Id == t.Project.OwnerId && u.LockoutEnd == AppUser.DisabledUntil) })
             .SingleOrDefaultAsync(Context.RequestAborted);
         if (token is null || !CiTokenSecrets.Matches(value, token.SecretHash))
         {
@@ -56,6 +57,11 @@ public sealed class CiTokenAuthenticationHandler(
         if (token.RevokedAt is not null)
         {
             return AuthenticateResult.Fail("CI token revoked.");
+        }
+
+        if (token.OwnerDisabled)
+        {
+            return AuthenticateResult.Fail("The owner of this CI token is disabled.");
         }
 
         var now = clock.GetUtcNow();

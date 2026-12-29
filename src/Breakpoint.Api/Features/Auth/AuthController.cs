@@ -48,7 +48,9 @@ public sealed class AuthController(SignInManager<AppUser> signIn, UserManager<Ap
         {
             return Problem(
                 statusCode: StatusCodes.Status401Unauthorized,
-                title: "Too many failed attempts. The account is locked for 10 minutes.");
+                title: user.IsDisabled
+                    ? "This account was disabled by an administrator."
+                    : "Too many failed attempts. The account is locked for 10 minutes.");
         }
 
         if (!result.Succeeded)

@@ -39,6 +39,9 @@ internal static class AuthExtensions
             .AddSignInManager()
             .AddDefaultTokenProviders();
 
+        // A disabled account loses its sessions within a minute instead of the default 30.
+        services.Configure<SecurityStampValidatorOptions>(options => options.ValidationInterval = TimeSpan.FromMinutes(1));
+
         services.ConfigureApplicationCookie(options =>
         {
             options.Cookie.Name = "bp_auth";

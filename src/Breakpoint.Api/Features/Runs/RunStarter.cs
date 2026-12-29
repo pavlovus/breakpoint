@@ -40,6 +40,12 @@ public sealed partial class RunStarter(
             return RunStartResult.Problem(StatusCodes.Status404NotFound, "Scenario not found.");
         }
 
+        // A session outlives the account's end by up to a minute; load must not.
+        if (await db.Users.AnyAsync(u => u.Id == userId && u.LockoutEnd == AppUser.DisabledUntil, cancellationToken))
+        {
+            return RunStartResult.Problem(StatusCodes.Status403Forbidden, "This account was disabled by an administrator.");
+        }
+
         if (await killSwitch.IsOnAsync(db, cancellationToken))
         {
             return RunStartResult.Problem(StatusCodes.Status409Conflict, "Load testing is paused by an administrator (kill switch).");
