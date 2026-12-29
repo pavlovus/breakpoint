@@ -16,7 +16,7 @@ const scenario: Scenario = {
   createdAt: '2026-12-11T10:00:00Z',
   updatedAt: '2026-12-11T10:00:00Z',
   totalDurationSeconds: 90,
-  peakVirtualUsers: 10,
+  peakVirtualUsers: 10, peakArrivalsPerSecond: null,
   definition: defaultDefinition(),
 }
 
@@ -93,6 +93,21 @@ describe('ScenarioPage', () => {
 
     await waitFor(() => expect(sent).toBeDefined())
     expect(sent).toMatchObject({ name: 'Browse v2', targetId: 't1', version: 3 })
+  })
+
+  it('switches to a fixed arrival rate and saves it', async () => {
+    let sent: Scenario | undefined
+    stubApi((body) => (sent = body as Scenario))
+    renderEditor()
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Fixed arrival rate/ }))
+    fireEvent.input(await screen.findByLabelText('Stage 2 new users per second'), { target: { value: '25' } })
+    await waitFor(() => expect(screen.getByText(/Ramps to/).textContent).toContain('25 new users per second'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(sent).toBeDefined())
+    expect(sent!.definition.loadModel).toBe('Open')
+    expect(sent!.definition.stages[1]).toEqual({ durationSeconds: 60, targetVirtualUsers: 10, targetArrivalsPerSecond: 25 })
   })
 
   it('adds a value to extract and sends it', async () => {

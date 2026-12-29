@@ -44,7 +44,7 @@ describe('scenario form schema', () => {
 
   it('enforces the 200 VU and 600 s caps', () => {
     const form = valid()
-    form.definition.stages = [{ durationSeconds: 300, targetVirtualUsers: 201 }, { durationSeconds: 301, targetVirtualUsers: 10 }]
+    form.definition.stages = [{ durationSeconds: 300, targetVirtualUsers: 201, targetArrivalsPerSecond: 0 }, { durationSeconds: 301, targetVirtualUsers: 10, targetArrivalsPerSecond: 0 }]
     const paths = errorPaths(form)
     expect(paths).toContain('definition.stages.0.targetVirtualUsers')
     expect(paths).toContain('definition.stages')
@@ -60,6 +60,39 @@ describe('scenario form schema', () => {
     const form = valid()
     form.definition.thresholds = { p95LatencyMs: '', p99LatencyMs: 'abc', maxErrorRatePercent: '101' }
     expect(errorPaths(form)).toEqual(['definition.thresholds.p99LatencyMs', 'definition.thresholds.maxErrorRatePercent'])
+  })
+})
+
+describe('open load model', () => {
+  const open = (arrivals: number, steps: number, thinkTimeMs = 0): ScenarioForm => {
+    const form = valid()
+    form.definition.loadModel = 'Open'
+    form.definition.steps = Array.from({ length: steps }, () => ({ ...newStep(), thinkTimeMs }))
+    form.definition.stages = [{ durationSeconds: 60, targetVirtualUsers: 0, targetArrivalsPerSecond: arrivals }]
+    return form
+  }
+
+  it('divides the requests/s cap by the number of steps', () => {
+    expect(errorPaths(open(150, 2))).toEqual([])
+    expect(errorPaths(open(151, 2))).toEqual(['definition.stages.0.targetArrivalsPerSecond'])
+  })
+
+  it('needs arrivals, not virtual users', () => {
+    expect(errorPaths(open(0, 1))).toEqual(['definition.stages'])
+  })
+
+  it('ignores the target of the other model, also when it was left empty', () => {
+    const form = open(5, 1)
+    form.definition.stages[0]!.targetVirtualUsers = Number.NaN
+    expect(errorPaths(form)).toEqual([])
+    expect(toDefinition(form).stages).toEqual([{ durationSeconds: 60, targetVirtualUsers: 0, targetArrivalsPerSecond: 5 }])
+    form.definition.stages[0]!.targetArrivalsPerSecond = Number.NaN
+    expect(errorPaths(form)).toContain('definition.stages.0.targetArrivalsPerSecond')
+  })
+
+  it('refuses users that would only be thinking', () => {
+    expect(errorPaths(open(39, 2, 5_000))).toEqual([])
+    expect(errorPaths(open(40, 2, 5_000))).toEqual(['definition.stages'])
   })
 })
 
@@ -114,7 +147,8 @@ describe('form ↔ API conversion', () => {
         { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [{ name: 'id', source: 'JsonBody', expression: 'items[0].id' }] },
         { name: 'Order', method: 'POST', path: '/api/orders', headers: [{ name: 'Content-Type', value: 'application/json' }], body: '{}', expectedStatus: 201, thinkTimeMs: 250, extract: [] },
       ],
-      stages: [{ durationSeconds: 60, targetVirtualUsers: 50 }],
+      loadModel: 'Open',
+      stages: [{ durationSeconds: 60, targetVirtualUsers: 50, targetArrivalsPerSecond: 5 }],
       requestTimeoutSeconds: 10,
       thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },
     }

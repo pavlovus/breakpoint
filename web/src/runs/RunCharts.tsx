@@ -46,7 +46,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
     <div className="space-y-4">
       <Chart
         title="Requests per second and virtual users"
-        description="Throughput grows with users until the target saturates."
+        description="Throughput levels off when the target saturates; more users only wait longer."
         legend={[{ name: 'Requests/s', color: SERIES_COLORS.rps }, { name: 'Virtual users', color: SERIES_COLORS.vus, dashed: true }]}
         height="h-64"
       >
@@ -84,7 +84,7 @@ export function RunCharts({ points, thresholds, plannedSeconds, markers }: Props
 
       <Chart
         title="Error rate"
-        description="HTTP errors, timeouts and connection errors, as a share of requests."
+        description="HTTP errors, timeouts, connection errors and missing values, as a share of requests."
         legend={[{ name: 'Errors', color: SERIES_COLORS.errors }]}
         height="h-44"
       >

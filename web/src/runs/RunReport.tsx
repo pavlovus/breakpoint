@@ -68,7 +68,7 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-rule bg-rule-soft sm:grid-cols-4">
         <Stat label="Requests" value={formatCount(summary.overall.requests)} />
         <Stat label="Requests/s (avg / max)" value={`${formatCount(summary.overall.averageRequestsPerSecond)} / ${formatCount(summary.overall.maxRequestsPerSecond)}`} />
-        <Stat label="Peak virtual users" value={formatCount(summary.overall.peakVirtualUsers)} />
+        <Stat label={summary.loadModel === 'Open' ? 'Peak users in progress' : 'Peak virtual users'} value={formatCount(summary.overall.peakVirtualUsers)} />
         <Stat label="Errors" value={`${formatCount(summary.overall.errors)} (${formatPercent(summary.overall.errorRatePercent)})`} />
         <Stat label="p50" value={formatMs(summary.overall.p50Ms)} />
         <Stat label="p95" value={formatMs(summary.overall.p95Ms)} emphasis />
@@ -83,8 +83,9 @@ export function ReportSection({ status, report, error, isPending, charts }: { st
 
       <p className="max-w-[95ch] text-xs leading-relaxed text-muted">
         The capacity point is an estimate based on 10-second windows (two missed windows in a row count as a breach).
-        Load model: a fixed number of virtual users, each waiting for its answer before the next request (closed model);
-        when the target slows down, they send less, so latency under a fixed arrival rate would be higher (coordinated omission).
+        {summary.loadModel === 'Open'
+          ? 'Load model: new users arrive at a planned rate, whatever the target does (open model); when all virtual users were busy, latency includes the wait for a free one.'
+          : 'Load model: a fixed number of virtual users, each waiting for its answer before the next request (closed model); when the target slows down, they send less, so latency under a fixed arrival rate would be higher (coordinated omission).'}
         {summary.overall.bodyTooLarge > 0 ? ` ${formatCount(summary.overall.bodyTooLarge)} responses were larger than 1 MB and were timed up to that size.` : ''}
       </p>
     </section>

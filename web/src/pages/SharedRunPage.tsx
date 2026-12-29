@@ -7,7 +7,7 @@ import { BrandMark } from '../components/icons'
 import { Alert, Badge, Fact, pageTitleClass, QueryState, RunStatusBadge, VerdictBadge } from '../components/ui'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
-import { formatDuration } from '../scenarios/loadProfile'
+import { formatDuration, peakLoad } from '../scenarios/loadProfile'
 
 /** /r/:token — a run report anyone with the link can read, without signing in (US-8, F-15). */
 export function SharedRunPage() {
@@ -59,7 +59,7 @@ function SharedRunView({ run }: { run: SharedRun }) {
         <dl className="flex flex-wrap gap-x-10 gap-y-3">
           <Fact label="Ran">{formatDateTime(run.startedAt ?? run.queuedAt)}</Fact>
           <Fact label="Planned">{formatDuration(run.plannedDurationSeconds)}</Fact>
-          <Fact label="Peak load">up to {run.peakVirtualUsers} virtual users</Fact>
+          <Fact label="Peak load">{peakLoad(run)}</Fact>
           {run.label ? <Fact label="Label"><span className="font-mono text-[13px]">{run.label}</span></Fact> : null}
         </dl>
       </header>

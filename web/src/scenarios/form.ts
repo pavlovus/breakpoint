@@ -1,9 +1,10 @@
 import { z } from 'zod'
-import type { HttpMethod, ScenarioDefinition } from '../api/types'
+import type { HttpMethod, LoadModel, LoadStage, ScenarioDefinition } from '../api/types'
+import { peakTarget } from './loadProfile'
 
 // Client-side mirror of the server rules (ScenarioValidator, FR-04 AC2) for instant feedback. The server
 // stays the source of truth: its field errors are mapped back onto the same form paths.
-export const CAPS = { maxVirtualUsers: 200, maxDurationSeconds: 600 } as const
+export const CAPS = { maxVirtualUsers: 200, maxRequestsPerSecond: 300, maxDurationSeconds: 600 } as const
 export const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const FORBIDDEN_HEADERS = new Set([
   'host', 'content-length', 'connection', 'transfer-encoding', 'keep-alive', 'upgrade', 'te', 'trailer', 'proxy-connection', 'expect',
@@ -100,13 +101,19 @@ function checkPlaceholders(steps: z.infer<typeof stepSchema>[], ctx: z.Refinemen
 
 const stageSchema = z.object({
   durationSeconds: int(1, CAPS.maxDurationSeconds, 'Duration'),
-  targetVirtualUsers: int(0, CAPS.maxVirtualUsers, 'Virtual users'),
+  // checkLoad judges the one the load model uses; the other is hidden, so its error could not be seen.
+  targetVirtualUsers: z.number().or(z.nan()),
+  targetArrivalsPerSecond: z.number().or(z.nan()),
 })
+
+/** Every new user sends each step once, so the requests/s cap limits how many may arrive. */
+export const maxArrivalsPerSecond = (stepCount: number): number => Math.floor(CAPS.maxRequestsPerSecond / Math.max(1, stepCount))
 
 export const scenarioFormSchema = z.object({
   name: z.string().trim().min(1, 'Name is required.').max(100, 'At most 100 characters.'),
   targetId: z.string().min(1, 'Choose a target.'),
   definition: z.object({
+    loadModel: z.enum(['Closed', 'Open']),
     steps: z.array(stepSchema).min(1, 'Add at least one step.').max(10, 'At most 10 steps.').superRefine(checkPlaceholders),
     stages: z
       .array(stageSchema)
@@ -117,9 +124,6 @@ export const scenarioFormSchema = z.object({
         if (total > CAPS.maxDurationSeconds) {
           ctx.addIssue({ code: 'custom', message: `Total duration is ${total} s; the maximum is ${CAPS.maxDurationSeconds} s.` })
         }
-        if (stages.every((s) => !(s.targetVirtualUsers >= 1))) {
-          ctx.addIssue({ code: 'custom', message: 'At least one stage needs 1 or more virtual users.' })
-        }
       }),
     requestTimeoutSeconds: int(1, 30, 'Timeout'),
     thresholds: z.object({
@@ -127,8 +131,35 @@ export const scenarioFormSchema = z.object({
       p99LatencyMs: optionalNumber(0.1, 60_000, 'Between 0 and 60 000 ms.'),
       maxErrorRatePercent: optionalNumber(0, 100, 'Between 0 and 100 %.'),
     }),
-  }),
+  }).superRefine(checkLoad),
 })
+
+/** The rules that depend on the load model: which target counts, and what the caps allow for these steps. */
+function checkLoad(definition: { loadModel: LoadModel; steps: { thinkTimeMs: number }[]; stages: LoadStage[] }, ctx: z.RefinementCtx) {
+  const { loadModel, steps, stages } = definition
+  const peak = peakTarget(stages, loadModel)
+  const max = maxArrivalsPerSecond(steps.length)
+  const [field, rule] = loadModel === 'Closed'
+    ? ['targetVirtualUsers', int(0, CAPS.maxVirtualUsers, 'Virtual users')] as const
+    : ['targetArrivalsPerSecond', int(0, max, `New users per second (${CAPS.maxRequestsPerSecond} requests/s divided by the number of steps)`)] as const
+  stages.forEach((s, i) => {
+    const message = rule.safeParse(s[field]).error?.issues[0]?.message
+    if (message) ctx.addIssue({ code: 'custom', message, path: ['stages', i, field] })
+  })
+  if (loadModel === 'Closed') {
+    if (peak < 1) ctx.addIssue({ code: 'custom', message: 'At least one stage needs 1 or more virtual users.', path: ['stages'] })
+    return
+  }
+  if (peak < 1) ctx.addIssue({ code: 'custom', message: 'At least one stage needs 1 or more new users per second.', path: ['stages'] })
+  // Little's law: that many users would only be thinking. The pause after the last step is skipped.
+  const thinkSeconds = steps.slice(0, -1).reduce((sum, s) => sum + s.thinkTimeMs, 0) / 1000
+  if (peak * thinkSeconds >= CAPS.maxVirtualUsers) {
+    ctx.addIssue({ code: 'custom', message: `${peak} new users per second who think for ${thinkSeconds} s need more than the ${CAPS.maxVirtualUsers} virtual users a run may have. Lower the rate or the think times.`, path: ['stages'] })
+  }
+}
+
+/** A new stage goes on from the last one. */
+export const newStage = (last?: LoadStage): LoadStage => ({ durationSeconds: 30, targetVirtualUsers: last?.targetVirtualUsers ?? 10, targetArrivalsPerSecond: last?.targetArrivalsPerSecond ?? 10 })
 
 export type ScenarioForm = z.infer<typeof scenarioFormSchema>
 export type StepForm = ScenarioForm['definition']['steps'][number]
@@ -147,6 +178,7 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
     name,
     targetId,
     definition: {
+      loadModel: definition.loadModel ?? 'Closed',
       steps: definition.steps.map((s) => ({
         name: s.name,
         method: s.method,
@@ -157,7 +189,7 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
         thinkTimeMs: s.thinkTimeMs,
         extract: (s.extract ?? []).map((e) => ({ ...e })),
       })),
-      stages: definition.stages.map((s) => ({ ...s })),
+      stages: definition.stages.map((s) => ({ ...s, targetArrivalsPerSecond: s.targetArrivalsPerSecond ?? 0 })),
       requestTimeoutSeconds: definition.requestTimeoutSeconds,
       thresholds: {
         p95LatencyMs: toOptional(definition.thresholds?.p95LatencyMs),
@@ -184,7 +216,13 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       thinkTimeMs: s.thinkTimeMs,
       extract: s.extract,
     })),
-    stages: form.definition.stages,
+    loadModel: form.definition.loadModel,
+    stages: form.definition.stages.map((s) => ({
+      durationSeconds: s.durationSeconds,
+      // A half-typed value of the load model that is not used must not make the request invalid.
+      targetVirtualUsers: Number.isInteger(s.targetVirtualUsers) ? s.targetVirtualUsers : 0,
+      targetArrivalsPerSecond: Number.isInteger(s.targetArrivalsPerSecond) ? s.targetArrivalsPerSecond : 0,
+    })),
     requestTimeoutSeconds: form.definition.requestTimeoutSeconds,
     thresholds: p95 === null && p99 === null && errorRate === null ? null : { p95LatencyMs: p95, p99LatencyMs: p99, maxErrorRatePercent: errorRate },
   }
@@ -193,9 +231,10 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
 /** A sensible starting point for "New scenario": a short ramp to 10 users, then hold. */
 export const defaultDefinition = (): ScenarioDefinition => ({
   steps: [{ name: 'Home page', method: 'GET', path: '/', headers: [], body: null, expectedStatus: null, thinkTimeMs: 500, extract: [] }],
+  loadModel: 'Closed',
   stages: [
-    { durationSeconds: 30, targetVirtualUsers: 10 },
-    { durationSeconds: 60, targetVirtualUsers: 10 },
+    { durationSeconds: 30, targetVirtualUsers: 10, targetArrivalsPerSecond: 10 },
+    { durationSeconds: 60, targetVirtualUsers: 10, targetArrivalsPerSecond: 10 },
   ],
   requestTimeoutSeconds: 10,
   thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },

@@ -52,9 +52,14 @@ export interface StepExtraction {
   expression: string
 }
 
+/** Closed: a planned number of virtual users. Open: a planned rate of new users, each running the steps once. */
+export type LoadModel = 'Closed' | 'Open'
+
+/** The load model decides which target counts. */
 export interface LoadStage {
   durationSeconds: number
   targetVirtualUsers: number
+  targetArrivalsPerSecond: number
 }
 
 export interface ScenarioThresholds {
@@ -65,6 +70,7 @@ export interface ScenarioThresholds {
 
 export interface ScenarioDefinition {
   steps: ScenarioStep[]
+  loadModel: LoadModel
   stages: LoadStage[]
   requestTimeoutSeconds: number
   thresholds: ScenarioThresholds | null
@@ -89,6 +95,8 @@ export interface Scenario {
   updatedAt: string
   totalDurationSeconds: number
   peakVirtualUsers: number
+  /** Open model only; peakVirtualUsers is then 0. */
+  peakArrivalsPerSecond: number | null
   definition: ScenarioDefinition
 }
 
@@ -111,6 +119,8 @@ export interface Run {
   endedAt: string | null
   plannedDurationSeconds: number
   peakVirtualUsers: number
+  /** Open model only; peakVirtualUsers is then 0. */
+  peakArrivalsPerSecond: number | null
   failureReason: 'AgentDidNotStart' | 'AgentLost' | 'AgentError' | null
   error: string | null
   agentSaturated: boolean
@@ -178,6 +188,8 @@ export interface ReportWindow {
   p99Ms: number
   topError: string | null
   meetsThresholds: boolean | null
+  /** Open model only: planned new users per second. */
+  arrivalsPerSecond: number | null
 }
 
 export interface RunReport {
@@ -212,6 +224,8 @@ export interface RunReport {
       atRateCap: boolean
       rateCap: number
     } | null
+    loadModel: LoadModel
+    arrivals: { planned: number; served: number } | null
   }
 }
 
@@ -260,6 +274,8 @@ export interface ComparedRun {
   verdict: RunVerdict | null
   isBaseline: boolean
   peakVirtualUsers: number
+  /** Open model only; peakVirtualUsers is then 0. */
+  peakArrivalsPerSecond: number | null
   requests: number
   sentence: string
 }
@@ -293,6 +309,8 @@ export interface SharedRun {
   endedAt: string | null
   plannedDurationSeconds: number
   peakVirtualUsers: number
+  /** Open model only; peakVirtualUsers is then 0. */
+  peakArrivalsPerSecond: number | null
   thresholds: ScenarioThresholds | null
   report: RunReport
   series: RunPoint[]

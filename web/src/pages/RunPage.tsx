@@ -10,7 +10,7 @@ import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
 import { elapsedSeconds, endReason, isActive } from '../runs/status'
 import { useLiveRun } from '../runs/useLiveRun'
-import { formatDuration } from '../scenarios/loadProfile'
+import { formatDuration, peakLoad } from '../scenarios/loadProfile'
 
 /** /runs/:id — the live view while the run is active (FR-07), the report once it ended (FR-08). */
 export function RunPage() {
@@ -167,7 +167,7 @@ function RunHeader({ run }: { run: Run }) {
         <Fact label={elapsed === null ? 'Duration' : 'Elapsed'}>
           {elapsed === null ? `${formatDuration(run.plannedDurationSeconds)} planned` : `${formatDuration(elapsed)} of ${formatDuration(run.plannedDurationSeconds)}`}
         </Fact>
-        <Fact label="Peak load">up to {run.peakVirtualUsers} virtual users</Fact>
+        <Fact label="Peak load">{peakLoad(run)}</Fact>
         {run.label ? <Fact label="Label"><span className="font-mono text-[13px]">{run.label}</span></Fact> : null}
         {run.trigger === 'CI' ? <Fact label="Trigger">started by CI</Fact> : null}
       </dl>

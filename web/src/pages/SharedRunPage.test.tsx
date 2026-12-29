@@ -21,14 +21,14 @@ const report: RunReport = {
     hasThresholds: true, overall: stats,
     steps: [{ stepIndex: 0, name: 'List', method: 'GET', path: '/api/products', stats }],
     errors: [], checks: [{ metric: 'P95LatencyMs', limit: 500, measured: 240, passed: true }],
-    windows: [], capacityPoint: null, firstBreach: null, saturation: null,
+    windows: [], capacityPoint: null, firstBreach: null, saturation: null, loadModel: 'Closed', arrivals: null,
   },
 }
 
 const shared: SharedRun = {
   scenarioName: 'Slowshop smoke', targetOrigin: 'https://shop.example.com', label: 'abc123', status: 'Completed', verdict: 'Passed',
   queuedAt: '2026-12-13T10:00:00Z', startedAt: '2026-12-13T10:00:01Z', endedAt: '2026-12-13T10:01:01Z',
-  plannedDurationSeconds: 60, peakVirtualUsers: 10, thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: null },
+  plannedDurationSeconds: 60, peakVirtualUsers: 10, peakArrivalsPerSecond: null, thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: null },
   report,
   series: [{ second: 0, activeVirtualUsers: 10, requests: 16, errors: 0, errorRatePercent: 0, p50Ms: 90, p95Ms: 240, p99Ms: 300, maxMs: 400 }],
 }

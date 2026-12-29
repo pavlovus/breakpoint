@@ -34,7 +34,7 @@ vi.mock('@microsoft/signalr', () => ({
 const baseRun: Run = {
   id: 'r1', projectId: 'p1', scenarioId: 's1', scenarioName: 'Slowshop smoke', targetOrigin: 'https://shop.example.com',
   status: 'Running', cancelRequested: false, trigger: 'Manual', label: 'abc123', queuedAt: '2026-12-13T10:00:00Z',
-  startedAt: '2026-12-13T10:00:01Z', endedAt: null, plannedDurationSeconds: 120, peakVirtualUsers: 60,
+  startedAt: '2026-12-13T10:00:01Z', endedAt: null, plannedDurationSeconds: 120, peakVirtualUsers: 60, peakArrivalsPerSecond: null,
   failureReason: null, error: null, agentSaturated: false, verdict: null, isBaseline: false,
 }
 
@@ -43,7 +43,8 @@ const scenario: ScenarioDefinition = {
     { name: 'List', method: 'GET', path: '/api/products', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
     { name: 'Search', method: 'GET', path: '/api/products/search?q=a', headers: [], body: null, expectedStatus: null, thinkTimeMs: 0, extract: [] },
   ],
-  stages: [{ durationSeconds: 120, targetVirtualUsers: 60 }],
+  loadModel: 'Closed',
+    stages: [{ durationSeconds: 120, targetVirtualUsers: 60, targetArrivalsPerSecond: 0 }],
   requestTimeoutSeconds: 10,
   thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },
 }
@@ -76,7 +77,7 @@ const report: RunReport = {
     windows: [],
     capacityPoint: null,
     firstBreach: null,
-    saturation: null,
+    saturation: null, loadModel: 'Closed', arrivals: null,
   },
 }
 
@@ -299,7 +300,7 @@ describe('RunPage', () => {
       '/api/auth/me': me,
       'GET /api/scenarios/s1': {
         status: 200,
-        body: { id: 's1', projectId: 'p1', targetId: 't1', name: 'Slowshop smoke', version: 1, createdAt: '', updatedAt: '', totalDurationSeconds: 120, peakVirtualUsers: 60, definition: scenario },
+        body: { id: 's1', projectId: 'p1', targetId: 't1', name: 'Slowshop smoke', version: 1, createdAt: '', updatedAt: '', totalDurationSeconds: 120, peakVirtualUsers: 60, peakArrivalsPerSecond: null, definition: scenario },
       },
       '/api/projects/p1/targets': { status: 200, body: [target] },
       'POST /api/scenarios/s1/runs': { status: 201, body: { ...baseRun, status: 'Queued', startedAt: null } },
