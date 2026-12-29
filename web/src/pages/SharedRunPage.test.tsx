@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunReport, SharedRun } from '../api/types'
@@ -82,6 +82,50 @@ describe('SharedRunPage', () => {
     expect(text).toContain('# Slowshop smoke')
     // The file may travel further than the link: the token must not be in it.
     expect(text).not.toContain(token)
+  })
+
+  describe('while the run is active', () => {
+    const running: SharedRun = { ...shared, status: 'Running', verdict: null, endedAt: null, report: null }
+
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('follows the run to its report and then stops asking', async () => {
+      let current = running
+      const fetch = stubFetch({ [`/api/shared/${token}`]: () => ({ status: 200, body: current }) })
+
+      renderAt(`/r/${token}`)
+      expect(await screen.findByRole('region', { name: 'Live charts' })).toBeTruthy()
+      expect(screen.getByText('p95 this second')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Download Markdown' })).toBeNull()
+
+      current = shared
+      await act(() => vi.advanceTimersByTimeAsync(5100))
+      expect(await screen.findByText(report.summary.sentence)).toBeTruthy()
+      const calls = fetch.mock.calls.length
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(fetch.mock.calls.length).toBe(calls)
+    })
+
+    it('keeps the numbers through a failed refresh, and drops them when the link is revoked', async () => {
+      let answer: { status: number; body?: unknown } = { status: 200, body: running }
+      const fetch = stubFetch({ [`/api/shared/${token}`]: () => answer })
+
+      renderAt(`/r/${token}`)
+      await screen.findByRole('region', { name: 'Live charts' })
+      answer = { status: 503 }
+      await act(() => vi.advanceTimersByTimeAsync(5100))
+      expect(await screen.findByText(/Trying again in a few seconds/)).toBeTruthy()
+      expect(screen.getByRole('region', { name: 'Live charts' })).toBeTruthy()
+
+      answer = { status: 404 }
+      await act(() => vi.advanceTimersByTimeAsync(5100))
+      expect(await screen.findByText(/This link doesn.t work: it was revoked/)).toBeTruthy()
+      expect(screen.queryByRole('region', { name: 'Live charts' })).toBeNull()
+      const calls = fetch.mock.calls.length
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(fetch.mock.calls.length).toBe(calls)
+    })
   })
 
   it('explains a revoked or unknown link', async () => {

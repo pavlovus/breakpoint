@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useBaseline, useCancelRun, useCreateShareLink, useMarkBaseline, useRevokeShareLink, useRun, useRunReport, useRunScenario, useRunSeries, useShareLink, useTelemetryLink } from '../api/hooks'
-import type { Run, RunPoint, ScenarioDefinition, ScenarioThresholds, ShareLinkCreated, StepPoint } from '../api/types'
-import { errorMessage, formatDateTime, formatMs, formatPercent } from '../components/format'
+import type { Run, ScenarioDefinition, ShareLinkCreated, StepPoint } from '../api/types'
+import { errorMessage, formatDateTime, formatMs } from '../components/format'
 import { AlertIcon, CompareIcon, ExternalIcon, FlagIcon, InfoIcon, LinkIcon, StopIcon } from '../components/icons'
 import { table } from '../components/table'
 import { Alert, BackLink, Button, CopyButton, Fact, pageTitleClass, QueryState, RunStatusBadge, Skeleton, VerdictBadge } from '../components/ui'
 import { ExportButtons } from '../runs/ExportButtons'
 import { RunCharts } from '../runs/RunCharts'
 import { ReportSection } from '../runs/RunReport'
+import { LiveNumbers } from '../runs/LiveNumbers'
 import { elapsedSeconds, endReason, isActive } from '../runs/status'
 import { useLiveRun } from '../runs/useLiveRun'
+import { useNow } from '../runs/useNow'
 import { formatDuration, peakLoad } from '../scenarios/loadProfile'
 
 /** /runs/:id — the live view while the run is active (FR-07), the report once it ended (FR-08). */
@@ -54,14 +56,13 @@ function RunView({ run }: { run: Run }) {
   return (
     <>
       <RunHeader run={run} />
-      {!active ? (
-        <div className="flex flex-wrap items-center gap-2 border-y border-rule-soft py-3 print:hidden">
-          <BaselineBar run={run} />
-          {run.startedAt ? <TelemetryLink run={run} /> : null}
-          {report.data ? <ExportButtons run={run} report={report.data} /> : null}
-          <ShareBar runId={run.id} />
-        </div>
-      ) : null}
+      {/* One place for ShareBar in both states: a link made during the run is shown once and must survive its end. */}
+      <div className="flex flex-wrap items-center gap-2 border-y border-rule-soft py-3 print:hidden">
+        {!active ? <BaselineBar run={run} /> : null}
+        {!active && run.startedAt ? <TelemetryLink run={run} /> : null}
+        {report.data ? <ExportButtons run={run} report={report.data} /> : null}
+        <ShareBar runId={run.id} />
+      </div>
       {run.status === 'Queued' ? <Alert tone="info">Waiting for a load agent to pick up the run…</Alert> : null}
       {run.status === 'Assigned' ? <Alert tone="info">The load agent is starting the run…</Alert> : null}
 
@@ -98,29 +99,6 @@ function RunView({ run }: { run: Run }) {
   )
 }
 
-/** The last second at a glance while load runs: the same four numbers the charts plot, large. */
-function LiveNumbers({ point, thresholds }: { point: RunPoint; thresholds: ScenarioThresholds | null }) {
-  // Red only when the scenario's own limit is crossed, so the colour means "over the threshold", not "big number".
-  const p95Limit = thresholds?.p95LatencyMs ?? null
-  const errorLimit = thresholds?.maxErrorRatePercent ?? null
-  const items = [
-    { label: 'Virtual users', value: String(point.activeVirtualUsers) },
-    { label: 'Requests/s', value: String(point.requests) },
-    { label: 'p95 this second', value: formatMs(point.p95Ms), bad: p95Limit !== null && point.p95Ms > p95Limit },
-    { label: 'Errors this second', value: formatPercent(point.errorRatePercent), bad: errorLimit !== null && point.errorRatePercent > errorLimit },
-  ]
-  return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-rule bg-rule-soft md:grid-cols-4">
-      {items.map((i) => (
-        <div key={i.label} className="bg-surface px-5 py-4">
-          <dt className="text-xs text-muted">{i.label}</dt>
-          <dd className={`mt-1 text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums transition-colors duration-300 font-stretch-semi-expanded ${i.bad ? 'text-fail' : 'text-ink'}`}>{i.value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
 /**
  * Reads the whole series once more when the run ends. Live pushes are best effort and polling only samples, so the
  * last seconds before the end may be missing from the cache; the report counts them, the chart must too.
@@ -131,17 +109,6 @@ function useFinalSeries(active: boolean, refetch: () => Promise<unknown>) {
     if (wasActive.current && !active) void refetch()
     wasActive.current = active
   }, [active, refetch])
-}
-
-/** Re-renders every second while `ticking`, so elapsed time moves without waiting for data. */
-function useNow(ticking: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!ticking) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [ticking])
-  return now
 }
 
 function RunHeader({ run }: { run: Run }) {
@@ -286,8 +253,8 @@ function ShareBar({ runId }: { runId: string }) {
             <CopyButton text={fresh.url} label="Copy link" />
           </div>
           <p className="text-xs text-ink-soft">
-            Copy it now: it is shown only once. Anyone with it sees this report without signing in (numbers, charts, step names and
-            paths), never request headers or bodies.
+            Copy it now: it is shown only once. Anyone with it can follow this run and read its report without signing in (numbers,
+            charts, step names and paths), never request headers or bodies.
           </p>
         </div>
       ) : null}

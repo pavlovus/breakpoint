@@ -343,7 +343,8 @@ export interface SharedRun {
   /** Open model only; peakVirtualUsers is then 0. */
   peakArrivalsPerSecond: number | null
   thresholds: ScenarioThresholds | null
-  report: RunReport
+  /** Null while the run is active. */
+  report: RunReport | null
   series: RunPoint[]
 }
 

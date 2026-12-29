@@ -277,6 +277,27 @@ describe('RunPage', () => {
     expect(fetch.mock.calls.some(([u, init]) => u === '/api/runs/r1/share' && init?.method === 'DELETE')).toBe(true)
   })
 
+  it('keeps a link made during the run on the screen when the run ends', async () => {
+    const url = 'https://breakpoint.example/r/bps_' + 'x'.repeat(43)
+    stubFetch({
+      '/api/auth/me': me,
+      '/api/runs/r1': { status: 200, body: baseRun },
+      '/api/runs/r1/scenario': { status: 200, body: scenario },
+      '/api/runs/r1/series': { status: 200, body: [point(0)] },
+      '/api/runs/r1/report': { status: 200, body: report },
+      'GET /api/runs/r1/share': { status: 404 },
+      'POST /api/runs/r1/share': { status: 201, body: { token: 'bps_x', url, createdAt: '2026-12-13T10:01:00Z' } },
+    })
+
+    renderAt('/runs/r1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create share link' }))
+    await screen.findByText(url)
+    act(() => hub.push('RunStatusChanged', { ...baseRun, status: 'Completed', endedAt: '2026-12-13T10:02:01Z', verdict: 'Failed' }))
+
+    expect(await screen.findByText(report.summary.sentence)).toBeTruthy()
+    expect(screen.getByText(url)).toBeTruthy()
+  })
+
   it('asks before stopping a run and then cancels it', async () => {
     const fetch = stubFetch({
       '/api/auth/me': me,

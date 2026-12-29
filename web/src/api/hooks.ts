@@ -302,6 +302,15 @@ export function useRevokeShareLink(runId: string) {
   })
 }
 
+const SHARED_POLL_MS = 5000
+
 /** F-15: the public, read-only view; no session needed. */
 export const useSharedRun = (token: string) =>
-  useQuery({ queryKey: keys.shared(token), queryFn: () => apiFetch<SharedRun>(`/api/shared/${encodeURIComponent(token)}`), retry: false })
+  useQuery({
+    queryKey: keys.shared(token),
+    queryFn: () => apiFetch<SharedRun>(`/api/shared/${encodeURIComponent(token)}`),
+    retry: false,
+    // Live by asking again (ADR-058), until the run ended or the link stopped working.
+    refetchInterval: ({ state }) =>
+      state.data && isActive(state.data.status) && !(state.error instanceof ApiError && state.error.status === 404) ? SHARED_POLL_MS : false,
+  })
