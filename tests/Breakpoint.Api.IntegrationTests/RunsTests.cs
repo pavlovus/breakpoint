@@ -93,6 +93,19 @@ public sealed class RunsTests(SqlServerFixture sql)
     }
 
     [Fact]
+    public async Task Deleting_the_project_does_not_reset_the_daily_quota()
+    {
+        await using var h = await RunHarness.StartAsync(sql, new Dictionary<string, string?> { ["Safety:MaxRunsPerUserPerDay"] = "1" });
+        await h.StartRunAsync();
+        (await h.User.DeleteAsync($"/api/projects/{h.ProjectId}", Ct)).EnsureSuccessStatusCode();
+        await h.SetUpProjectAsync();
+
+        var second = await h.StartRunResponseAsync();
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+    }
+
+    [Fact]
     public async Task The_daily_quota_is_enforced()
     {
         await using var h = await RunHarness.StartAsync(sql, new Dictionary<string, string?> { ["Safety:MaxRunsPerUserPerDay"] = "2" });

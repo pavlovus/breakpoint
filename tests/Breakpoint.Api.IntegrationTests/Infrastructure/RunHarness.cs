@@ -86,14 +86,20 @@ public sealed class RunHarness : IAsyncDisposable
         (harness.User, harness.UserAccount) = await factory.LoginAsNewUserAsync();
         (harness.Admin, _) = await factory.LoginAsNewUserAsync(Roles.Admin);
 
-        harness.ProjectId = await TargetsTests.CreateProjectAsync(harness.User);
-        var target = await TargetsTests.CreateTargetAsync(harness.User, harness.ProjectId, site.HttpOrigin);
-        harness.TargetId = target.Id;
-        harness._verificationFile = target.Verification.FileContent;
-        site.ServeVerificationFile(target.Verification.FileContent);
-        (await harness.User.PostAsync($"/api/targets/{target.Id}/verify", null, Ct)).EnsureSuccessStatusCode();
-        harness.ScenarioId = await harness.CreateScenarioAsync();
+        await harness.SetUpProjectAsync();
         return harness;
+    }
+
+    /// <summary>A project of <see cref="User"/> with a verified target and a scenario; the harness then points at them.</summary>
+    public async Task SetUpProjectAsync()
+    {
+        ProjectId = await TargetsTests.CreateProjectAsync(User);
+        var target = await TargetsTests.CreateTargetAsync(User, ProjectId, Site.HttpOrigin);
+        TargetId = target.Id;
+        _verificationFile = target.Verification.FileContent;
+        Site.ServeVerificationFile(target.Verification.FileContent);
+        (await User.PostAsync($"/api/targets/{target.Id}/verify", null, Ct)).EnsureSuccessStatusCode();
+        ScenarioId = await CreateScenarioAsync();
     }
 
     /// <summary>A new session of <see cref="User"/>, for tests that moved the clock beyond the first one's end.</summary>

@@ -25,6 +25,8 @@ public sealed partial class RunStarter(
     TimeProvider clock,
     ILogger<RunStarter> logger)
 {
+    private const string StartAction = "run.start";
+
     public async Task<RunStartResult> StartAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
@@ -64,8 +66,8 @@ public sealed partial class RunStarter(
         }
 
         var since = now.AddDays(-1);
-        var startedToday = await db.Runs.IgnoreQueryFilters([AppDbContext.OwnerFilter])
-            .CountAsync(r => r.StartedByUserId == userId && r.QueuedAt > since, cancellationToken);
+        // From the audit log, not from the runs: those go away with their project, and deleting it would reset the quota.
+        var startedToday = await db.AuditEntries.CountAsync(a => a.UserId == userId && a.Action == StartAction && a.At > since, cancellationToken);
         if (startedToday >= limits.Value.MaxRunsPerUserPerDay)
         {
             return RunStartResult.Problem(
@@ -101,7 +103,7 @@ public sealed partial class RunStarter(
             PeakArrivalsPerSecond = definition.PeakArrivalsPerSecond,
         };
         db.Runs.Add(run);
-        AuditLog.Add(db, now, userId, "run.start", nameof(Run), run.Id, new
+        AuditLog.Add(db, now, userId, StartAction, nameof(Run), run.Id, new
         {
             scenarioId = scenario.Id,
             targetOrigin = target.Origin,
