@@ -13,7 +13,7 @@ Built with .NET 10, React and Azure. **Test only systems you own or are authoriz
 - **Proves you own the target, then loads it safely.** A target is tested only after you publish a random token on the site or in its DNS, and every run stays inside hard caps.
 - **Runs a scenario and shows it live.** Steps (method, path, headers, body, expected status), stages (ramp virtual users up and down), thresholds (p95, p99, error rate). Charts update every second over SignalR.
 - **Writes a report a manager can read.** A verdict and one sentence come first, for example *"Slowshop handled up to ~40 virtual users (~160 req/s) with p95 under 500 ms; above that p95 rose to 1.9 s"*. The capacity point, saturation hint, per-step and error tables and charts follow.
-- **Guards releases in CI.** An Azure DevOps stage runs a scenario against the freshly deployed app and fails the pipeline when a threshold is breached. Each run can be compared with its scenario's baseline (per step, regressions > 10 % flagged; the stage can fail on a p95 regression too), shared as a read-only link, and opened in the target's own App Insights for the same minutes.
+- **Guards releases in CI.** An Azure DevOps stage runs a scenario against the freshly deployed app and fails the pipeline when a threshold is breached. Each run can be compared with its scenario's baseline (per step, regressions > 10 % flagged; the stage can fail on a p95 regression too), shared as a read-only link (also while it still runs), and opened in the target's own App Insights for the same minutes.
 
 ## Architecture
 
@@ -163,8 +163,6 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
 - **Cost choices:**
   - free-tier serverless SQL pauses when idle, so the first request after a pause waits for it to resume;
   - the agent VM is small (1 GB RAM) and off at night.
-- **Features not built yet:**
-  - live runs can't be shared yet: share links cover ended runs only.
 - **Infrastructure:**
   - one environment, with no staging;
   - resources were created by CLI before Bicep;
