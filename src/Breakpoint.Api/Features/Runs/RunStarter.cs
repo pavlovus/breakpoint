@@ -30,6 +30,15 @@ public sealed partial class RunStarter(
     public async Task<RunStartResult> StartAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(caller);
+        using var activity = PlatformActivities.Source.StartActivity("run.start");
+        var result = await CheckAndQueueAsync(scenarioId, caller, label, cancellationToken);
+        activity?.SetTag("run.id", result.Run?.Id.ToString());
+        activity?.SetTag("run.start.status", result.StatusCode);
+        return result;
+    }
+
+    private async Task<RunStartResult> CheckAndQueueAsync(Guid scenarioId, RunCaller caller, string? label, CancellationToken cancellationToken)
+    {
         var userId = caller.UserId;
 
         // Through the owner filter: another user's scenario is simply not found. A CI token is narrowed to its

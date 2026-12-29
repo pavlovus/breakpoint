@@ -33,6 +33,7 @@ public sealed partial class AgentApiController(
     AgentPresence presence,
     RunReports reports,
     RunLiveFeed liveFeed,
+    PlatformMetrics metrics,
     ScenarioSecrets secrets,
     IOptions<SafetyLimits> limits,
     IOptions<AgentsOptions> agentsOptions,
@@ -183,6 +184,9 @@ public sealed partial class AgentApiController(
             return new ContinueResponse(false);
         }
 
+        using var activity = PlatformActivities.Source.StartActivity("metrics.ingest");
+        activity?.SetTag("run.id", run.Id.ToString());
+        var startedAt = clock.GetTimestamp();
         var definition = JsonSerializer.Deserialize<ScenarioDefinition>(run.ScenarioSnapshot, ScenariosController.DefinitionJson)!;
         var rows = MetricsBatchReader.Read(
             run.Id, batch, definition.Steps.Count, run.PlannedDurationSeconds, limits.Value.MaxVirtualUsers, out var error);
@@ -220,6 +224,7 @@ public sealed partial class AgentApiController(
             await transaction.CommitAsync(cancellationToken);
         });
 
+        metrics.BatchStored(clock.GetElapsedTime(startedAt));
         await liveFeed.PublishSecondsAsync(run.Id, rows, cancellationToken);
 
         return new ContinueResponse(await ShouldContinueAsync(run, cancellationToken));

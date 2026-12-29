@@ -4,6 +4,7 @@ using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Features.Scenarios;
+using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
 using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Analysis;
@@ -33,6 +34,8 @@ public sealed class RunReports(AppDbContext db, IOptions<SafetyLimits> limits, T
     public async Task<(RunReportContent Content, RunVerdict Verdict)> StageSummaryAsync(Run run, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
+        using var activity = PlatformActivities.Source.StartActivity("summary.compute");
+        activity?.SetTag("run.id", run.Id.ToString());
         var (content, analysis) = await ComputeAsync(run, cancellationToken);
         var json = JsonSerializer.Serialize(content, Json);
         var now = clock.GetUtcNow();

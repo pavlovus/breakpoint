@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
 using Breakpoint.Api.Data.Entities;
+using Breakpoint.Api.Infrastructure;
 using Breakpoint.Engine.Safety;
 
 namespace Breakpoint.Api.Features.Targets;
@@ -12,7 +13,7 @@ namespace Breakpoint.Api.Features.Targets;
 /// see <see cref="VerifyDnsAsync"/>. Uses the same guarded connect as load traffic (FR-03 AC5); no redirects, 5 s, max 1 KB.
 /// Every failure becomes a sentence the user can act on (FR-03 AC7).
 /// </summary>
-public sealed partial class TargetVerifier(IHttpClientFactory httpClientFactory, IDnsTxtLookup dns, ILogger<TargetVerifier> logger)
+public sealed partial class TargetVerifier(IHttpClientFactory httpClientFactory, IDnsTxtLookup dns, PlatformMetrics metrics, ILogger<TargetVerifier> logger)
 {
     public const string HttpClientName = "target-verifier";
     public const string FilePath = "/.well-known/breakpoint-verification.txt";
@@ -25,6 +26,17 @@ public sealed partial class TargetVerifier(IHttpClientFactory httpClientFactory,
         new Uri(origin) is { HostNameType: UriHostNameType.Dns } uri ? DnsPrefix + uri.IdnHost : null;
 
     public async Task<VerificationResult> VerifyAsync(string origin, string token, VerificationMethod method, CancellationToken cancellationToken)
+    {
+        var result = await CheckAsync(origin, token, method, cancellationToken);
+        if (!result.Success)
+        {
+            metrics.VerificationFailed(method);
+        }
+
+        return result;
+    }
+
+    private async Task<VerificationResult> CheckAsync(string origin, string token, VerificationMethod method, CancellationToken cancellationToken)
     {
         try
         {

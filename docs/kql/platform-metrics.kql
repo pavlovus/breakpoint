@@ -1,0 +1,27 @@
+// The control plane's custom metrics (scope: appi-coursesmith-prod, FULL_CONTEXT section 16.1). Metrics are never sampled.
+// The portal runs the block under the cursor (blocks are separated by blank lines), so each block stands alone.
+
+// 1) Runs per day by outcome. Cancelled runs are in none of these.
+customMetrics
+| where name in ("runs.started", "runs.completed", "runs.failed")
+| extend outcome = coalesce(tostring(customDimensions.verdict), tostring(customDimensions.reason))
+| summarize runs = sum(valueSum) by day = bin(timestamp, 1d), name, outcome
+| order by day desc, name asc
+
+// 2) Time to store a metrics batch, in ms (without the HTTP part that ingest-latency.kql includes).
+customMetrics
+| where name == "agent.metrics.ingest_ms"
+| summarize averageMs = round(sum(valueSum) / sum(valueCount), 1), highestMs = round(max(valueMax), 1), batches = sum(valueCount) by bin(timestamp, 5m)
+| order by timestamp desc
+
+// 3) Seconds since each agent's last heartbeat: a sawtooth near 0 is healthy, a rising line is a silent agent.
+customMetrics
+| where name == "agent.heartbeat.lag_s"
+| summarize lagSeconds = max(valueMax) by agent = tostring(customDimensions.agent), bin(timestamp, 1m)
+| render timechart
+
+// 4) Failed ownership checks.
+customMetrics
+| where name == "verification.failed"
+| summarize failed = sum(valueSum) by bin(timestamp, 1h), method = tostring(customDimensions.method)
+| order by timestamp desc

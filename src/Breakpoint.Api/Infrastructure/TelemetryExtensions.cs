@@ -31,7 +31,9 @@ internal static class TelemetryExtensions
         services.AddOpenTelemetry()
             // service.name becomes the App Insights "cloud role name" (§16.1).
             .ConfigureResource(resource => resource.AddService("breakpoint-api"))
-            .UseAzureMonitor();
+            .UseAzureMonitor()
+            .WithMetrics(metrics => metrics.AddMeter(PlatformMetrics.MeterName))
+            .WithTracing(tracing => tracing.AddSource(PlatformActivities.SourceName));
         return services;
     }
 

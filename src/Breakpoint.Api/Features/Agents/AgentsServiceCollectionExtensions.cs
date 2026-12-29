@@ -34,6 +34,7 @@ internal static class AgentsServiceCollectionExtensions
         services.AddSingleton<RunSignals>();
         services.AddSingleton<KillSwitch>();
         services.AddSingleton<AgentPresence>();
+        services.AddSingleton<PlatformMetrics>();
         services.AddSingleton<AgentCredentialCache>();
         services.AddScoped<RunStarter>();
         services.AddScoped<RunCanceller>();
