@@ -162,7 +162,7 @@ Root causes, telemetry signatures and fixes: [docs/slowshop-bottlenecks.md](docs
   - SQL serves as the run queue, which is right for one agent and low volume.
 - **Cost choices:**
   - free-tier serverless SQL pauses when idle, so the first request after a pause waits for it to resume;
-  - the agent VM is small (1 GB RAM) and off at night.
+  - the agent VM is small (2 vCPU, 4 GB RAM) and off at night.
 - **Infrastructure:**
   - one environment, with no staging;
   - Bicep mirrors the resources, but nothing is deployed from it yet;

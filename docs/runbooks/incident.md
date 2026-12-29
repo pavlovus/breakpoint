@@ -63,11 +63,11 @@ journalctl -u breakpoint-agent -n 100 --no-pager
 
 ```bash
 journalctl -u breakpoint-agent --since "<time - 5 min>" --until "<time + 2 min>" --no-pager
-dmesg -T | grep -iE 'killed process|out of memory'      # OOM kill at cap load (1 GB RAM)
+dmesg -T | grep -iE 'killed process|out of memory'      # OOM kill at cap load (4 GB RAM)
 systemctl show breakpoint-agent -p NRestarts             # did systemd restart it?
 ```
 
-**Fix:** an OOM kill means the run was too big for the VM: `free -h`, check the swap is on, consider a larger size (ADR-028). A crash with a stack trace in the journal is a bug: open an issue with the trace, then roll back. A one-off restart during a deploy should not happen (`deploy.sh` waits for an active run): check `/run/breakpoint-agent/state` handling. The lost run itself needs nothing: it already ended, and its report covers the seconds that did run.
+**Fix:** an OOM kill means the run was too big for the VM: `free -h`, check the swap is on, consider a larger size (ADR-048). A crash with a stack trace in the journal is a bug: open an issue with the trace, then roll back. A one-off restart during a deploy should not happen (`deploy.sh` waits for an active run): check `/run/breakpoint-agent/state` handling. The lost run itself needs nothing: it already ended, and its report covers the seconds that did run.
 
 ## Run stuck
 
