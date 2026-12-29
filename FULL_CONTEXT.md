@@ -648,7 +648,6 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 - VM: **auto-shutdown at 23:00 UTC (01:00 Helsinki)** is configured; start it before working (`az vm start -g rg-coursesmith-prod -n vm-bp-agent-01`); deallocate when idle for days. (Extension E6: control plane starts/stops the VM on demand.)
 - To save cost, go back to `Standard_B2ats_v2` (1 GB) when the region has capacity for it again (ADR-048); check the agent's memory at cap load then (§24).
 - Log Analytics cap 0.1 GB/day; Slowshop telemetry sampling on during load tests (load tests generate a lot of request telemetry — set `SamplingRatio` explicitly, document it).
-- Budget alert $25/$50 in Cost Management once available (new subscriptions can take up to ~48 h).
 - **Decided 2026-12-29 (ADR-049): no upgrade to pay-as-you-go now.** Before ~2027-01-07: finish the work, take screenshots, record a video, rebuild the README around them, write a LinkedIn post. The project is brought back when there is a need for it.
 
 ### 13.6 Provisioned state (REAL — created 2026-12-08/09 via Azure CLI in Cloud Shell + portal)
@@ -734,7 +733,6 @@ az role assignment create --assignee-object-id <mi> --assignee-principal-type Se
 - [x] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)** — applied with `deploy/vm/bootstrap.sh` (2026-12-12).
 - [x] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval (2026-12-14).
 - [x] **M5:** action group `ag-breakpoint` + alerts (§16.3): created with `scripts/ops/create-alerts.sh` (`ALERT_EMAIL` from the environment), action group tested from the portal (2026-12-14).
-- [ ] Budget alert ($25/$50) when Cost Management becomes available.
 - [x] Phase B: Bicep mirroring §13.6 (2026-12-29, §13.3).
 - [ ] Phase B: create the separate migration principal (`docs/runbooks/migration-identity.md`).
 
@@ -833,7 +831,6 @@ Created by `scripts/ops/create-alerts.sh` (idempotent: an existing rule is left 
 2. **Control plane HTTP 5xx > 5 in 5 min** *(MUST)*: metric alert on `app-breakpoint-pv7002` `Http5xx` (total, 5 min window, every 1 min).
 3. **Run lost its agent** *(SHOULD)*: scheduled query every 15 min (`docs/kql/agent-lost.kql`): any log with `Reason = AgentLost`.
 4. Availability test on `/health/live` *(SHOULD)*: **not created**. Standard tests are billed per execution; the App Service health check on `/health/live` and alert 2 cover the same failure for free (ADR-042).
-5. Budget alerts. *(when Cost Management is available)*
 
 ### 16.4 KQL pack (`docs/kql/`)
 - Platform (`appi-coursesmith-prod`): `runs-by-verdict.kql`, `ingest-latency.kql`, `agent-heartbeat.kql`, `agent-offline.kql` (alert 1), `agent-lost.kql` (alert 3), `platform-metrics.kql`, `agent-health.kql`, `failed-requests.kql`, `trace-by-id.kql`.
@@ -1121,7 +1118,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | Hosted parallelism not working | pipeline can't run | first pipeline in M1; fallback self-hosted agent on laptop |
 | Free SQL auto-pause → slow first requests | flaky smoke tests/demo | retries; warm-up before demo; no 24/7 pollers |
 | Telemetry volume during load tests | daily cap hit → no telemetry in the demo | sampling on Slowshop; no per-request agent telemetry; cap visible in runbook |
-| VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle; budget alert |
+| VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle |
 | **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decided (ADR-049): no PAYG; screenshots, video, README and a LinkedIn post before the deadline, revive when needed |
 | B1 Slowshop behaves differently day to day (noisy neighbours, cold starts) | inconsistent demo numbers | warm-up run before the demo; compare against baseline from the same day; mention variability honestly |
 | Scope too big for 5 days | half-finished demo | MUST list is the product; SHOULDs are optional; freeze Mon 18:00 |
