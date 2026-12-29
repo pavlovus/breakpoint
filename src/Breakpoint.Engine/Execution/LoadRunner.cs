@@ -67,6 +67,9 @@ public sealed class LoadRunner(AddressGuard guard, TimeProvider? timeProvider = 
 
         // One handler per run (§9.2): fresh connections for every run, pooled within it.
         using var handler = GuardedConnect.CreateHandler(guard, requestTimeout);
+        // No tracing of load requests, whatever the host listens to: it costs CPU, and a traceparent header would make
+        // the target record every request (its sampling follows the caller).
+        handler.ActivityHeadersPropagator = null;
         handler.MaxConnectionsPerServer = Math.Max(1, maxUsers);
         handler.PooledConnectionLifetime = PooledConnectionLifetime;
         handler.AutomaticDecompression = DecompressionMethods.All;
