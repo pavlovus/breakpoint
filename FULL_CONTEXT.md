@@ -81,7 +81,7 @@ The repo also contains **Slowshop** — a small demo shop API with deliberate, s
 | **User** | Own projects: targets, scenarios, runs, reports, CI tokens, share links |
 | *(anonymous)* | Open a **shared read-only report** link (SHOULD, FR-08) |
 
-Phase A: **registration closed** — accounts are created by Admin (abuse prevention, ADR-027). Phase B: open registration with email confirmation + quotas.
+Phase A: **registration closed** — accounts are created by Admin (abuse prevention, ADR-027). Phase B (F-22, ADR-054): open registration with email confirmation + quotas exists, switched off unless `Registration__Enabled=true`.
 
 ### 2.2 Core user stories
 - **US-1** As a User, I add a target URL and verify that I own it, so that the platform agrees to load-test it.
@@ -144,10 +144,13 @@ Acceptance criteria marked **[T]** must have an automated test.
 
 ### FR-01 Authentication & accounts
 - AC1 [T] Login with email + password (ASP.NET Core Identity, cookie auth); lockout after 5 failed attempts for 10 min; login endpoint rate-limited.
-- AC2 [T] Registration endpoint disabled in Phase A; Admin creates users via API/UI (`POST /api/admin/users`).
+- AC2 [T] Registration is closed by default; Admin creates users via API/UI (`POST /api/admin/users`).
 - AC3 [T] Antiforgery on all unsafe methods called from the SPA.
 - AC4 Dev seed: Admin + one User + Slowshop target (verified only in Development) + sample scenario.
 - AC5 [T] `GET /api/auth/me` returns 401 for anonymous requests; SPA redirects to login.
+- AC6 [T] (F-22, ADR-054) With `Registration__Enabled=true`: `POST /api/auth/register { email }` sends a link (same answer whether or not the address has an account; one message per address in 5 min, a daily total, a per-IP limit), `POST /api/auth/register/complete { token, displayName, password }` creates the account and signs in. The token (24 h, encrypted, after the `#` of the link) holds the address; nothing is stored before the link is used. The API refuses to start half configured.
+- AC7 [T] (F-22) Admin disables/enables an account (`POST /api/admin/users/{id}/disable|enable`, not the own one): active runs stop and CI tokens fail at once, sessions end within a minute, the data stays.
+- AC8 [T] (F-22) Quotas (`Quotas__*`): 20 projects per user, 20 targets and 50 scenarios per project → 409. The daily run quota counts audit entries, so deleting a project does not reset it.
 
 ### FR-02 Projects & isolation
 - AC1 A User owns projects; a project contains targets, scenarios, runs, CI tokens.
@@ -440,6 +443,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 ```
 GET    /api/auth/antiforgery                      (sets the readable XSRF-TOKEN cookie; SPA echoes it in X-XSRF-TOKEN)
 POST   /api/auth/login | /api/auth/logout        GET /api/auth/me
+GET    /api/auth/register → { enabled }           POST /api/auth/register   POST /api/auth/register/complete   (F-22; 404 while closed)
 GET    /api/projects                              POST /api/projects       GET/PUT/DELETE /api/projects/{id}
 GET    /api/projects/{id}/targets                 POST /api/projects/{id}/targets
 GET    /api/targets/{id}                          POST /api/targets/{id}/verify   DELETE /api/targets/{id} (409 if scenarios use it)
@@ -463,7 +467,7 @@ GET    /api/projects/{id}/ci-tokens               POST .../ci-tokens   DELETE /a
 ```
 **Admin**
 ```
-GET/POST /api/admin/users GET /api/admin/projects (read-only, FR-02 AC3)
+GET/POST /api/admin/users GET /api/admin/projects (read-only, FR-02 AC3)   POST /api/admin/users/{id}/disable|enable
 GET/POST /api/admin/agents     POST /api/admin/agents/{id}/rotate|disable
 POST /api/admin/kill-switch { enabled }                   GET /api/admin/audit?page=
 ```
@@ -617,6 +621,10 @@ Safety__MaxVirtualUsers=200
 Safety__MaxRequestsPerSecond=300
 Safety__MaxDurationSeconds=600
 Safety__MaxRunsPerUserPerDay=20
+Registration__Enabled=false            # true needs the next four (ADR-054)
+Registration__PublicUrl=https://<this site>
+Email__SmtpHost=…  Email__From=…       # any provider's submission endpoint, port 587 + STARTTLS
+Email__User=…      Email__Password=@Microsoft.KeyVault(...)
 Agents__HeartbeatTimeoutSeconds=30
 ```
 Bootstrap of the first Admin (closed registration, ADR-027): `Bootstrap__AdminEmail` + `Bootstrap__AdminPassword` (Key Vault reference) — created at startup if missing; remove the password setting after the first login. Development only: `DevSeed__Password` (user-secrets) seeds `admin@`/`user@breakpoint.local` + a demo project with the local Slowshop as a pre-verified target.
@@ -929,10 +937,10 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M4 Live view + report | ✅ | 2026-12-13: T4.1–T4.3 done; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Prod: deployed by the pipeline (migration `AddRunSummaries`); SignalR runs over WebSockets through App Service B1 (101, `RunPoint` every second, status changes without a reload); DoD met: a ramp run against Slowshop `/api/products/search?q=bamboo` (360 s → 200 VUs, think time 1 s, p95 < 500 ms, errors ≤ 1 %) broke at ~90 s (~50 VUs) into request timeouts, the report shows the capacity point, and its totals (requests, errors, seconds, peak VUs) match the chart data. For the demo: 300 s → 80 VUs puts the break mid-run instead of spending most of it on timeouts |
 | M5 CI gate + polish + ops | ✅ | 2026-12-14: **T5.1 code done** — CI tokens (table, create/list/revoke + UI tab), CI scheme (owner narrowed to one project), `/api/ci/runs` start/poll/cancel, `scripts/perf-gate.sh` (tested as a process against the real response records), pipeline stages `DeployAgent` (VM start + Environment `agents`) and `PerfGate`, parameter `slowshopRegression`; runbook `docs/runbooks/perf-gate.md`; 404 .NET + 52 web tests green. **T5.2 done** — baseline per scenario + comparison page (whole run and per step, > 10 % regressions flagged; ADR-039), App Insights link from an ended run to the target's portal Logs for its window (resource id on the target; ADR-040), share links (`/r/{token}`, hashed 256-bit token, one active per run, public allow-list view, token redacted from request telemetry; ADR-041); 447 .NET + 64 web tests green. **T5.3 done (code/docs)** — alerts scripted (`scripts/ops/create-alerts.sh`: agent offline edge-triggered with the nightly shutdown muted, 5xx metric alert, AgentLost; ADR-042), new structured logs for run end (verdict, trigger) and agent-restart AgentLost, KQL pack (9 queries, `docs/kql/`), `docs/runbooks/incident.md`, `docs/slowshop-bottlenecks.md` (its measured-results table is filled from real runs); 449 .NET + 64 web tests green. Production steps listed then: register the VM in Environment `agents`, set `BreakpointCiToken`/`PerfGateScenarioId`, push, demo fail/pass (FR-10 AC5); set the Slowshop App Insights resource id and check the link (§24); run `create-alerts.sh` and test the action group; run each KQL file once against real data; the incident drill (§16.5). **T5.4:** README written (§21.3 outline, Mermaid architecture diagram, links to every doc) + `docs/load-model.md`; then left: GIF/screenshots of a live run and the shared demo report link (placeholders commented out in the README), demo data in production (2 baseline runs, 1 failed CI run), then the demo script (§21.1) twice end to end (M5 DoD). **Production (2026-12-14):** VM registered in Environment `agents`, `BreakpointCiToken` (secret) and `PerfGateScenarioId` set; the pipeline starts the VM, deploys the agent and runs the gate. First gate runs failed on `ErrorRatePercent = 100` for a configuration reason: the scenario's step had **Expected status 500** since M2, so every HTTP 200 counted as an error (M3/M4 never looked at its verdict); cleared, profile kept as is (ADR-043). Gate demo: without the regression **Passed** (p95 294.1 ms, 0 % errors, ~95 req/s at ~56 VUs); with `slowshopRegression` p95 587.8 ms → **Failed** on `P95LatencyMs` (FR-10 AC5). Slowshop App Insights resource id set on its target, the telemetry link opens Logs; alerts created and the action group tested. **M5 done.** Not in the repo yet: the README's GIF and shared demo report link (still commented placeholders) and the measured table of `docs/slowshop-bottlenecks.md`; the incident drill stays M5-or-Phase-B (§16.5) |
 | Phase A gaps | ✅ | 2026-12-29, branch `feat/close-phase-a-gaps`: security headers (ADR-045), F-18 secret headers (ADR-046), histogram retention (ADR-047), admin pages + kill switch in the header (§12.1), user creation audited, §17 checklist passed, §6.4 synced with the repo. 470 .NET + 81 web tests green; one API integration test failed once in one of three full passes and could not be reproduced (name not captured: a test that queues a second run right after a completed one). Checked in a browser against a local API, agent and Slowshop: no CSP violations, live charts over `wss:`, a stopped run and a refused start. **Deployed** 2026-12-29 (PR #2): pipeline green including `DeployAgent` and `PerfGate`, CSP and HSTS present on production. The test that failed once was found (two runs with the same `QueuedAt` were claimed in a random order) and fixed, and so was a real bug it hinted at: a claim that skipped a locked run marked the queue empty, so that run waited for the next signal. **Still to check by hand:** the sign-in on production and the first retention pass after a run |
-| Phase B items | in progress | 2026-12-29, branch `feat/phase-b`: F-16 (ADR-050), F-19 (ADR-051), F-17 (ADR-052), F-21, F-23 (ADR-053) |
+| Phase B items | in progress | 2026-12-29, branch `feat/phase-b`: F-16 (ADR-050), F-19 (ADR-051), F-17 (ADR-052), F-21, F-23 (ADR-053), F-22 (ADR-054) |
 
 ### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
-~~F-16 value extraction~~ (code done 2026-12-29), ~~F-17 DNS TXT~~ (code done 2026-12-29), ~~F-18 encrypted secret headers~~ (done 2026-12-29), ~~F-19 open model (+ coordinated omission correction)~~ (code done 2026-12-29), F-20 agent telemetry, ~~F-21 trend chart~~ (code done 2026-12-29), F-22 open registration + quotas, ~~F-23 report export~~ (code done 2026-12-29), separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
+~~F-16 value extraction~~ (code done 2026-12-29), ~~F-17 DNS TXT~~ (code done 2026-12-29), ~~F-18 encrypted secret headers~~ (done 2026-12-29), ~~F-19 open model (+ coordinated omission correction)~~ (code done 2026-12-29), F-20 agent telemetry, ~~F-21 trend chart~~ (code done 2026-12-29), ~~F-22 open registration + quotas~~ (code done 2026-12-29; closed in production), ~~F-23 report export~~ (code done 2026-12-29), separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
 
 ---
 
@@ -1073,6 +1081,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-051 | 2026-12-29 | F-19 open model: `loadModel: Open` with `targetArrivalsPerSecond` per stage. What arrives is a **user** who runs all steps once, not a request. Arrivals beyond 200 users in progress wait and are timed from their planned arrival; nothing is dropped. The report measures load as new users/s | arrivals = single requests; dropping arrivals like k6 does; unlimited concurrency; correcting closed-model numbers afterwards | values passed between steps (F-16) need a user who does them in order; with one step both meanings are the same. Dropped arrivals would hide exactly the waiting a real user sees. The 200-user cap protects target and agent and stays |
 | ADR-052 | 2026-12-29 | F-17 DNS verification: TXT record at `_breakpoint-verify.<host>` **plus** any HTTPS answer from the origin through the SSRF guard with a certificate that is valid for the host. The method is chosen per target; the file stays the default | the TXT record alone; accepting a record of a parent domain; trying both methods every time | a TXT record proves control of the domain, not of the server it points to: with the record alone, anyone could point their own domain at somebody else's address and load-test it. A certificate for the host shows that the server really serves it. Exact host only, so whoever controls a parent zone is not assumed to own every app under it |
 | ADR-053 | 2026-12-29 | F-23 export: the browser builds the Markdown from the report it already shows; PDF = the browser's own print dialog with print styles | a PDF library or headless browser on the server; a `report.md` endpoint | no new package, no extra load on B1, no new public endpoint that has to repeat the share-token rules; the export can't leak more than the page. A `report.md` for pipelines can come later if somebody needs it |
+| ADR-054 | 2026-12-29 | F-22 open registration, **off by default**: an emailed link first, name and password behind it; the token is stateless (Data Protection, 24 h); plain SMTP with `System.Net.Mail`; public URL from configuration; `MaxUsers` (50) and 100 messages a day; an account can be disabled by an admin | password at sign-up + "confirm your email" flag; Azure Communication Services SDK; Entra External ID / social login | with the password chosen first, someone can prepare an account for a stranger's address and wait until its owner confirms it; the two-step form has no unconfirmed accounts to clean up either. SMTP works with every provider (ACS too) without a package. ADR-027 stands: opening production is a separate decision (abuse, one agent, mail provider). No password reset yet: an admin has to help |
 
 *(Add new rows whenever a decision changes. Never delete old rows — mark them "Superseded by ADR-0xx".)*
 
