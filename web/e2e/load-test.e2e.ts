@@ -52,6 +52,22 @@ test('from an empty project to a shared report', async ({ browser, page: admin, 
     await expectAccessible(admin, 'audit log')
   })
 
+  await test.step('the admin makes a password reset link, and its holder chooses a password', async () => {
+    await admin.goto('/admin/users')
+    await admin.getByRole('button', { name: 'Reset password of user@breakpoint.local' }).click()
+    const url = await admin.getByLabel('Password reset link', { exact: true }).innerText()
+    await expectAccessible(admin, 'users with a reset link')
+    const holder = await (await browser.newContext()).newPage()
+    await holder.goto(url)
+    await expect(holder.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
+    await expectAccessible(holder, 'new password')
+    // The same one again, so the steps below can sign in either way.
+    await holder.getByLabel('New password').fill(setting('E2E_PASSWORD'))
+    await holder.getByRole('button', { name: 'Save the password' }).click()
+    await expect(holder.getByRole('heading', { name: 'Password changed' })).toBeVisible()
+    await holder.context().close()
+  })
+
   let scenarioUrl = ''
   const user = await (await browser.newContext()).newPage()
   user.on('dialog', (dialog) => dialog.accept())
