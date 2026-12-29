@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.9 — 2026-12-14. **M1–M5 done**: both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.10 — 2026-12-29. **M1–M5 done**, the known Phase A gaps closed in code (§19.3): both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -814,23 +814,25 @@ Created by `scripts/ops/create-alerts.sh` (idempotent: an existing rule is left 
 
 ## 17. Security checklist (must all be true before calling a feature done)
 
-- [ ] **Target verification** required before any traffic; re-checked at run start; expiry 30 days. [T]
-- [ ] **SSRF guard** at connect time on every connection (agent load + verifier); private/loopback/link-local/IMDS/WireServer/IPv6 equivalents blocked; DNS rebinding covered; no redirects. Table-driven tests for addresses. [T]
-- [ ] **Caps** enforced in control plane and agent; kill switch works. [T]
-- [ ] Owner isolation on every project-scoped query (global filter) + write-path checks; isolation integration test per resource. [T]
-- [ ] Authorization fallback policy = authenticated; anonymous endpoints explicitly marked (`/health/*`, `/r/*` shared API, login).
-- [ ] Cookie `HttpOnly`, `Secure`, `SameSite=Strict`; Data Protection keys persisted.
-- [ ] Antiforgery on unsafe SPA calls; CI/agent endpoints use bearer schemes and are **excluded from cookie auth** (no CSRF surface).
-- [ ] CI tokens and agent secrets: ≥ 256-bit random, shown once, stored as SHA-256 hash, constant-time comparison, revocable/rotatable; prefix stored for lookup.
-- [ ] Rate limiting: login, run start, verification, agent endpoints (per agent), CI endpoints (per token).
-- [ ] Input validation on all DTOs; body size limits (scenario ≤ 64 KB, metrics batch ≤ 1 MB gzip); header-name allowlist rules (FR-04 AC2).
-- [ ] Target headers marked secret: encrypted at rest (F-18), masked, never logged, never in shared reports or AI prompts.
-- [ ] Security headers on the SPA: HSTS, CSP (`default-src 'self'; connect-src 'self'` + `img-src data:`, exact policy in `SecurityHeaders`, ADR-045), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
-- [ ] Secrets only in Key Vault / user-secrets / pipeline secret variables / VM env file with `0640`; secret scanning on GitHub.
-- [ ] Managed identity for Azure resources; VM without managed identity; least-privilege DB roles.
-- [ ] No PII/secrets in logs; ProblemDetails without stack traces in Production.
-- [ ] Dependency vulnerability scans in CI.
-- [ ] Audit log for run start/cancel, kill switch, agent and token management.
+Last full pass: 2026-12-29, every item checked against the code and its tests, the pipeline, the GitHub settings, and for the missing VM identity the live resource; the DB roles are taken from §13.6. A new feature is checked again before it is done.
+
+- [x] **Target verification** required before any traffic; re-checked at run start; expiry 30 days. [T]
+- [x] **SSRF guard** at connect time on every connection (agent load + verifier); private/loopback/link-local/IMDS/WireServer/IPv6 equivalents blocked; DNS rebinding covered; no redirects. Table-driven tests for addresses. [T]
+- [x] **Caps** enforced in control plane and agent; kill switch works. [T]
+- [x] Owner isolation on every project-scoped query (global filter) + write-path checks; isolation integration test per resource. [T]
+- [x] Authorization fallback policy = authenticated; anonymous endpoints explicitly marked (`/health/*`, `/r/*` shared API, login, antiforgery token, the static SPA).
+- [x] Cookie `HttpOnly`, `Secure`, `SameSite=Strict`; Data Protection keys persisted.
+- [x] Antiforgery on unsafe SPA calls; CI/agent endpoints use bearer schemes and are **excluded from cookie auth** (no CSRF surface).
+- [x] CI tokens and agent secrets: ≥ 256-bit random, shown once, stored as SHA-256 hash, constant-time comparison, revocable/rotatable; prefix stored for lookup.
+- [x] Rate limiting: login, run start, verification, agent endpoints (per agent), CI endpoints (per token).
+- [x] Input validation on all DTOs; body size limits (scenario ≤ 64 KB, metrics batch ≤ 4 MB after decompression, so a small gzip body cannot inflate past it); header-name allowlist rules (FR-04 AC2).
+- [x] Target headers marked secret: encrypted at rest (F-18), masked, never logged, never in shared reports or AI prompts.
+- [x] Security headers on the SPA: HSTS, CSP (`default-src 'self'; connect-src 'self'` + `img-src data:`, exact policy in `SecurityHeaders`, ADR-045), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
+- [x] Secrets only in Key Vault / user-secrets / pipeline secret variables / VM env file with `0640`; secret scanning on GitHub.
+- [x] Managed identity for Azure resources; VM without managed identity; least-privilege DB roles.
+- [x] No PII/secrets in logs; ProblemDetails without stack traces in Production.
+- [x] Dependency vulnerability scans in CI.
+- [x] Audit log for run start/cancel, kill switch, agent, user and token management, share links and baselines. [T]
 
 ---
 
@@ -912,10 +914,11 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M3 Engine + agent + lifecycle | ✅ | 2026-12-12: T3.1–T3.4 done; 320 .NET + 34 web tests green (incl. real agent ↔ real control plane end to end; deploy/rollback tested in a container). Prod: deployed by the pipeline; VM bootstrapped (`deploy/vm/bootstrap.sh`), agent `vm-bp-agent-01` registered and deployed manually (`deploy.sh`); DoD met: the "Slowshop smoke" run executed on the VM with per-second rows, cancel → `Cancelled`, a killed agent → `Failed(AgentLost)` by the watchdog. Still open: agent memory at cap load (§24) |
 | M4 Live view + report | ✅ | 2026-12-13: T4.1–T4.3 done; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Prod: deployed by the pipeline (migration `AddRunSummaries`); SignalR runs over WebSockets through App Service B1 (101, `RunPoint` every second, status changes without a reload); DoD met: a ramp run against Slowshop `/api/products/search?q=bamboo` (360 s → 200 VUs, think time 1 s, p95 < 500 ms, errors ≤ 1 %) broke at ~90 s (~50 VUs) into request timeouts, the report shows the capacity point, and its totals (requests, errors, seconds, peak VUs) match the chart data. For the demo: 300 s → 80 VUs puts the break mid-run instead of spending most of it on timeouts |
 | M5 CI gate + polish + ops | ✅ | 2026-12-14: **T5.1 code done** — CI tokens (table, create/list/revoke + UI tab), CI scheme (owner narrowed to one project), `/api/ci/runs` start/poll/cancel, `scripts/perf-gate.sh` (tested as a process against the real response records), pipeline stages `DeployAgent` (VM start + Environment `agents`) and `PerfGate`, parameter `slowshopRegression`; runbook `docs/runbooks/perf-gate.md`; 404 .NET + 52 web tests green. **T5.2 done** — baseline per scenario + comparison page (whole run and per step, > 10 % regressions flagged; ADR-039), App Insights link from an ended run to the target's portal Logs for its window (resource id on the target; ADR-040), share links (`/r/{token}`, hashed 256-bit token, one active per run, public allow-list view, token redacted from request telemetry; ADR-041); 447 .NET + 64 web tests green. **T5.3 done (code/docs)** — alerts scripted (`scripts/ops/create-alerts.sh`: agent offline edge-triggered with the nightly shutdown muted, 5xx metric alert, AgentLost; ADR-042), new structured logs for run end (verdict, trigger) and agent-restart AgentLost, KQL pack (9 queries, `docs/kql/`), `docs/runbooks/incident.md`, `docs/slowshop-bottlenecks.md` (its measured-results table is filled from real runs); 449 .NET + 64 web tests green. Production steps listed then: register the VM in Environment `agents`, set `BreakpointCiToken`/`PerfGateScenarioId`, push, demo fail/pass (FR-10 AC5); set the Slowshop App Insights resource id and check the link (§24); run `create-alerts.sh` and test the action group; run each KQL file once against real data; the incident drill (§16.5). **T5.4:** README written (§21.3 outline, Mermaid architecture diagram, links to every doc) + `docs/load-model.md`; then left: GIF/screenshots of a live run and the shared demo report link (placeholders commented out in the README), demo data in production (2 baseline runs, 1 failed CI run), then the demo script (§21.1) twice end to end (M5 DoD). **Production (2026-12-14):** VM registered in Environment `agents`, `BreakpointCiToken` (secret) and `PerfGateScenarioId` set; the pipeline starts the VM, deploys the agent and runs the gate. First gate runs failed on `ErrorRatePercent = 100` for a configuration reason: the scenario's step had **Expected status 500** since M2, so every HTTP 200 counted as an error (M3/M4 never looked at its verdict); cleared, profile kept as is (ADR-043). Gate demo: without the regression **Passed** (p95 294.1 ms, 0 % errors, ~95 req/s at ~56 VUs); with `slowshopRegression` p95 587.8 ms → **Failed** on `P95LatencyMs` (FR-10 AC5). Slowshop App Insights resource id set on its target, the telemetry link opens Logs; alerts created and the action group tested. **M5 done.** Not in the repo yet: the README's GIF and shared demo report link (still commented placeholders) and the measured table of `docs/slowshop-bottlenecks.md`; the incident drill stays M5-or-Phase-B (§16.5) |
+| Phase A gaps | ✅ (code) | 2026-12-29, branch `feat/close-phase-a-gaps`: security headers (ADR-045), F-18 secret headers (ADR-046), histogram retention (ADR-047), admin pages + kill switch in the header (§12.1), user creation audited, §17 checklist passed, §6.4 synced with the repo. 470 .NET + 81 web tests green; one API integration test failed once in one of three full passes and could not be reproduced (name not captured: a test that queues a second run right after a completed one). Checked in a browser against a local API, agent and Slowshop: no CSP violations, live charts over `wss:`, a stopped run and a refused start. **To check after the deploy:** the headers and the sign-in on production (the pinned Data Protection name signs everyone out once), and the first retention pass after a run |
 | Phase B items | ☐ | |
 
 ### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
-F-16 value extraction, F-17 DNS TXT, F-18 encrypted secret headers, F-19 open model (+ coordinated omission correction), F-20 agent telemetry, F-21 trend chart, F-22 open registration + quotas, F-23 report export, separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
+F-16 value extraction, F-17 DNS TXT, ~~F-18 encrypted secret headers~~ (done 2026-12-29), F-19 open model (+ coordinated omission correction), F-20 agent telemetry, F-21 trend chart, F-22 open registration + quotas, F-23 report export, separate migration principal, Bicep (`what-if` = no changes), Playwright E2E in pipeline, incident drill + postmortem, accessibility pass (axe), README video.
 
 ---
 
