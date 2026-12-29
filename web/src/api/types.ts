@@ -78,6 +78,8 @@ export interface ScenarioDefinition {
   loadModel: LoadModel
   stages: LoadStage[]
   requestTimeoutSeconds: number
+  /** Missing in scenarios saved before the option existed. */
+  http2?: boolean
   thresholds: ScenarioThresholds | null
 }
 

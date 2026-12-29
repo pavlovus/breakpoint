@@ -224,7 +224,7 @@ function ScenarioEditor({ id }: { id: string }) {
       </Card>
 
       <Card className="space-y-4">
-        <SectionTitle title="Pass/fail thresholds and timeout" hint="For the whole run; a step can have its own limits above. Leave a threshold empty to not check it." />
+        <SectionTitle title="Pass/fail thresholds and requests" hint="For the whole run; a step can have its own limits above. Leave a threshold empty to not check it." />
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Field label="p95 latency (ms)" error={errors.definition?.thresholds?.p95LatencyMs?.message}>
             <input inputMode="decimal" className={`${inputClass} tabular-nums`} {...register('definition.thresholds.p95LatencyMs')} />
@@ -239,6 +239,13 @@ function ScenarioEditor({ id }: { id: string }) {
             <input type="number" className={`${inputClass} tabular-nums`} {...register('definition.requestTimeoutSeconds', { valueAsNumber: true })} />
           </Field>
         </div>
+        <label className="flex cursor-pointer items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 accent-ink" {...register('definition.http2')} />
+          <span>
+            <span className="block font-medium text-ink">Send over HTTP/2</span>
+            <span className="mt-0.5 block text-xs text-muted">Virtual users share connections. The run stops if the target only speaks HTTP/1.1.</span>
+          </span>
+        </label>
       </Card>
 
       <ScenarioTrend scenarioId={id} p95LimitMs={data.definition.thresholds?.p95LatencyMs ?? null} />

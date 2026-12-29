@@ -134,6 +134,7 @@ export const scenarioFormSchema = z.object({
         }
       }),
     requestTimeoutSeconds: int(1, 30, 'Timeout'),
+    http2: z.boolean(),
     thresholds: thresholdsSchema,
   }).superRefine(checkLoad),
 })
@@ -212,6 +213,7 @@ export function toForm(name: string, targetId: string, definition: ScenarioDefin
       })),
       stages: definition.stages.map((s) => ({ ...s, targetArrivalsPerSecond: s.targetArrivalsPerSecond ?? 0 })),
       requestTimeoutSeconds: definition.requestTimeoutSeconds,
+      http2: definition.http2 ?? false,
       thresholds: toThresholdsForm(definition.thresholds),
     },
   }
@@ -238,6 +240,7 @@ export function toDefinition(form: ScenarioForm): ScenarioDefinition {
       targetArrivalsPerSecond: Number.isInteger(s.targetArrivalsPerSecond) ? s.targetArrivalsPerSecond : 0,
     })),
     requestTimeoutSeconds: form.definition.requestTimeoutSeconds,
+    http2: form.definition.http2,
     thresholds: toThresholds(form.definition.thresholds),
   }
 }

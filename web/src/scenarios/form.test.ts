@@ -156,6 +156,7 @@ describe('form ↔ API conversion', () => {
       loadModel: 'Open',
       stages: [{ durationSeconds: 60, targetVirtualUsers: 50, targetArrivalsPerSecond: 5 }],
       requestTimeoutSeconds: 10,
+      http2: true,
       thresholds: { p95LatencyMs: 500, p99LatencyMs: null, maxErrorRatePercent: 1 },
     }
 
