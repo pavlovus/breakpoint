@@ -45,7 +45,20 @@ public sealed record ScenarioStep
     public int ThinkTimeMs { get; init; }
 }
 
-public sealed record StepHeader(string Name, string Value);
+/// <summary>
+/// One request header. A secret one (F-18, ADR-046) has a different <see cref="Value"/> depending on where it is:
+/// ciphertext in the database, empty in API answers, plain only on its way in and in the agent's job.
+/// <see cref="SecretId"/> names a stored secret, so a save can keep it without knowing it.
+/// </summary>
+public sealed record StepHeader(
+    string Name,
+    string Value,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsSecret = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SecretId = null)
+{
+    /// <summary>The generated one would print the value into whatever log or message formats the record.</summary>
+    public override string ToString() => $"{Name}: {(IsSecret ? "[secret]" : Value)}";
+}
 
 public sealed record LoadStage(int DurationSeconds, int TargetVirtualUsers);
 
