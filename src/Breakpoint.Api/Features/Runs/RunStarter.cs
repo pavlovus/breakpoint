@@ -1,11 +1,9 @@
-using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Scenarios;
 using Breakpoint.Api.Features.Targets;
 using Breakpoint.Api.Infrastructure;
 using Breakpoint.Contracts;
-using Breakpoint.Contracts.Scenarios;
 using Breakpoint.Engine.Scenarios;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -21,6 +19,7 @@ public sealed partial class RunStarter(
     AppDbContext db,
     TargetVerifier verifier,
     KillSwitch killSwitch,
+    ScenarioSecrets secrets,
     RunSignals signals,
     IOptions<SafetyLimits> limits,
     TimeProvider clock,
@@ -44,7 +43,12 @@ public sealed partial class RunStarter(
             return RunStartResult.Problem(StatusCodes.Status409Conflict, "Load testing is paused by an administrator (kill switch).");
         }
 
-        var definition = JsonSerializer.Deserialize<ScenarioDefinition>(scenario.Definition, ScenariosController.DefinitionJson)!;
+        if (!secrets.TryReveal(scenario.Definition, out var definition))
+        {
+            return RunStartResult.Problem(
+                StatusCodes.Status409Conflict, "A secret header of this scenario can no longer be decrypted. Enter its value again and save.");
+        }
+
         var errors = ScenarioValidator.Validate(definition, limits.Value);
         if (errors.Count > 0)
         {

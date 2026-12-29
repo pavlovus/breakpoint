@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
-using System.Text.Json;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Scenarios;
@@ -81,7 +80,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
 
     /// <summary>
     /// The scenario the run executed: its immutable snapshot (ADR-006), so the run page shows the thresholds and
-    /// step names that applied to this run even after the scenario was edited or deleted.
+    /// step names that applied to this run even after the scenario was edited or deleted. Secret header values are left out.
     /// </summary>
     [HttpGet("api/runs/{id:guid}/scenario")]
     [ProducesResponseType<ScenarioDefinition>(StatusCodes.Status200OK)]
@@ -89,7 +88,7 @@ public sealed class RunsController(AppDbContext db, RunStarter starter) : Contro
     public async Task<ActionResult<ScenarioDefinition>> Scenario(Guid id, CancellationToken cancellationToken)
     {
         var snapshot = await db.Runs.AsNoTracking().Where(r => r.Id == id).Select(r => r.ScenarioSnapshot).SingleOrDefaultAsync(cancellationToken);
-        return snapshot is null ? NotFound() : JsonSerializer.Deserialize<ScenarioDefinition>(snapshot, ScenariosController.DefinitionJson)!;
+        return snapshot is null ? NotFound() : ScenarioSecrets.ReadMasked(snapshot);
     }
 
     /// <summary>Per-second points for the charts (FR-07 AC3: late joiners load history here). <c>stepIndex=-1</c> = all steps.</summary>
