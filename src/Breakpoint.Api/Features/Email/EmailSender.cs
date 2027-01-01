@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Net.Sockets;
 
-namespace Breakpoint.Api.Features.Registration;
+namespace Breakpoint.Api.Features.Email;
 
 public interface IEmailSender
 {
@@ -17,6 +17,8 @@ public sealed class EmailOptions
 {
     public const string Section = "Email";
 
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(SmtpHost);
+
     public string? SmtpHost { get; set; }
 
     public int SmtpPort { get; set; } = 587;
@@ -30,6 +32,17 @@ public sealed class EmailOptions
 
     /// <summary>STARTTLS. Off only for a local test server.</summary>
     public bool UseTls { get; set; } = true;
+
+    /// <summary>
+    /// Where the links in the messages point. Configured, not taken from the request: a forged Host header would
+    /// otherwise put a stranger's site into our email.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    public string SiteUrl => PublicUrl!.TrimEnd('/');
+
+    /// <summary>All messages together; the provider's free quota is the usual reason.</summary>
+    public int MaxPerDay { get; set; } = 100;
 }
 
 /// <summary>Plain text over SMTP with what .NET has: a handful of messages a day needs no provider SDK.</summary>

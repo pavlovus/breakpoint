@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch, postJson } from '../api/client'
-import type { AdminUser, Agent, AgentCredentials, AuditPage, Me } from '../api/types'
+import type { AdminUser, Agent, AgentCredentials, AuditPage, Me, PasswordResetLink } from '../api/types'
 
 /** Agents report every 10 s, so an open page is never much older than what the server knows. */
 export const AGENTS_POLL_MS = 10_000
@@ -42,6 +42,9 @@ export const useUsers = () => useQuery({ queryKey: adminKeys.users, queryFn: () 
 
 export const useSetUserEnabled = () =>
   useAdminMutation(({ id, enabled }: { id: string; enabled: boolean }) => postJson<void>(`/api/admin/users/${id}/${enabled ? 'enable' : 'disable'}`), adminKeys.users)
+
+export const useCreatePasswordResetLink = () =>
+  useAdminMutation((user: AdminUser) => postJson<PasswordResetLink>(`/api/admin/users/${user.id}/password-reset-link`), adminKeys.users)
 
 export interface NewUser {
   email: string

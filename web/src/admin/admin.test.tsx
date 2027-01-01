@@ -130,7 +130,7 @@ describe('administration', () => {
     renderAt('/admin/users')
 
     const disable = await screen.findByRole('button', { name: 'Disable eve@example.com' })
-    expect(within(rowOf('admin@example.com')).queryByRole('button')).toBeNull()
+    expect(within(rowOf('admin@example.com')).queryByRole('button', { name: /^Disable/ })).toBeNull()
     expect(rowOf('gone@example.com').textContent).toContain('Disabled')
     confirm.mockReturnValueOnce(false)
     fireEvent.click(disable)
@@ -237,5 +237,26 @@ describe('administration', () => {
     expect(detailPairs('{"a":1,"b":null,"c":{"d":2}}')).toEqual([['a', '1'], ['c', '{"d":2}']])
     expect(detailPairs('{}')).toEqual([])
     expect(detailPairs('oops')).toEqual([['details', 'oops']])
+  })
+
+  it('makes a password reset link and shows it once', async () => {
+    const fetch = stub({ 'POST /api/admin/users/u1/password-reset-link': { status: 200, body: { token: 'tok-1', expiresAt: '2026-12-30T10:00:00Z' } } })
+    renderAt('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset password of admin@example.com' }))
+
+    expect((await screen.findByLabelText('Password reset link')).textContent).toBe(`${window.location.origin}/reset-password#tok-1`)
+    expect(posts(fetch)).toEqual([['/api/admin/users/u1/password-reset-link', undefined]])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await vi.waitFor(() => expect(screen.queryByLabelText('Password reset link')).toBeNull())
+  })
+
+  it('offers no reset link for a disabled account', async () => {
+    stub({ 'GET /api/admin/users': { status: 200, body: [{ ...pavlo, id: 'u2', email: 'off@example.com', isDisabled: true }] } })
+    renderAt('/admin/users')
+
+    await screen.findByRole('button', { name: 'Enable off@example.com' })
+    expect(screen.queryByRole('button', { name: 'Reset password of off@example.com' })).toBeNull()
   })
 })

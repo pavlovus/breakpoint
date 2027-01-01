@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Auth;
+using Breakpoint.Api.Features.PasswordReset;
 using Breakpoint.Api.Features.Runs;
 using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -17,7 +18,7 @@ namespace Breakpoint.Api.Features.Admin;
 [Route("api/admin/users")]
 [Authorize(Roles = Roles.Admin)]
 public sealed partial class AdminUsersController(
-    UserManager<AppUser> users, AppDbContext db, TimeProvider clock, ILogger<AdminUsersController> logger) : ControllerBase
+    UserManager<AppUser> users, AppDbContext db, PasswordResetLinks links, TimeProvider clock, ILogger<AdminUsersController> logger) : ControllerBase
 {
     [HttpGet]
     public async Task<IReadOnlyList<AdminUserResponse>> List(CancellationToken cancellationToken)
@@ -69,6 +70,36 @@ public sealed partial class AdminUsersController(
         LogUserCreated(adminId, user.Id, request.IsAdmin);
         var response = new MeResponse(user.Id, user.Email, user.DisplayName, [request.IsAdmin ? Roles.Admin : Roles.User]);
         return Created($"/api/admin/users/{user.Id}", response);
+    }
+
+    /// <summary>
+    /// A link with which the user chooses a new password (ADR-064). It is returned once, for the administrator to pass on;
+    /// the current password works until the link is used.
+    /// </summary>
+    [HttpPost("{id:guid}/password-reset-link")]
+    [ProducesResponseType<PasswordResetLinkResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PasswordResetLinkResponse>> CreatePasswordResetLink(Guid id, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id, cancellationToken);
+        if (user is null)
+        {
+            return NotFound();
+        }
+
+        if (user.IsDisabled)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: "This account is disabled. Enable it first.");
+        }
+
+        // Whoever has the link has the account, so making one leaves a trace.
+        var adminId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        AuditLog.Add(db, clock.GetUtcNow(), adminId, "user.password-reset-link", nameof(AppUser), id, new { });
+        await db.SaveChangesAsync(cancellationToken);
+        LogPasswordResetLink(adminId, id);
+        var (token, expiresAt) = links.Create(user, PasswordResetLinks.AdminLifetime);
+        return new PasswordResetLinkResponse(token, expiresAt);
     }
 
     /// <summary>
@@ -137,9 +168,15 @@ public sealed partial class AdminUsersController(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Admin {AdminId} created user {UserId} (admin: {IsAdmin})")]
     private partial void LogUserCreated(Guid adminId, Guid userId, bool isAdmin);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Admin {AdminId} made a password reset link for user {UserId}")]
+    private partial void LogPasswordResetLink(Guid adminId, Guid userId);
 }
 
 public sealed record AdminUserResponse(Guid Id, string Email, string DisplayName, IReadOnlyList<string> Roles, bool IsDisabled);
+
+/// <summary>The page is <c>/reset-password#{token}</c> of this site.</summary>
+public sealed record PasswordResetLinkResponse(string Token, DateTimeOffset ExpiresAt);
 
 public sealed record CreateUserRequest(
     [Required, EmailAddress, MaxLength(256)] string Email,

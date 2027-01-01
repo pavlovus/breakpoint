@@ -1,10 +1,10 @@
-namespace Breakpoint.Api.Features.Registration;
+namespace Breakpoint.Api.Features.Email;
 
 /// <summary>
-/// Keeps the form from being used to flood somebody's inbox or to spend the mail quota: one message per address
-/// every <see cref="PerAddress"/>, and a total per day. In memory, like the other limits: one instance (ADR-036).
+/// Keeps the public forms from being used to flood somebody's inbox or to spend the mail quota: one message per address
+/// (and purpose, when the caller puts it into the key) every <see cref="PerAddress"/>, and a total per day. In memory, like the other limits: one instance (ADR-036).
 /// </summary>
-public sealed class RegistrationMailLimiter(TimeProvider clock, int maxPerDay)
+public sealed class MailLimiter(TimeProvider clock, int maxPerDay)
 {
     public static readonly TimeSpan PerAddress = TimeSpan.FromMinutes(5);
 

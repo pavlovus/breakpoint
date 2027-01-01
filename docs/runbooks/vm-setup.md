@@ -32,7 +32,7 @@ What it does, and why:
 1. **UTC, chrony**: run timestamps come from the control plane, but agent logs and `dmesg` should line up with them.
 2. **.NET runtime from Ubuntu's archive**: `dotnet-runtime-10.0` is in `noble-updates`/`noble-security`. No Microsoft feed is needed, and security updates arrive through the same `unattended-upgrades` as the rest of the OS. Only the base runtime is installed: the agent is a worker, not a web app.
 3. **SSH**: `sshd` keeps the *first* value it reads for each setting, and reads drop-ins in name order. That is why the file is `10-…`: it must come before the image's `50-cloud-init.conf`. `sshd -t` runs before the reload.
-4. **2 GB swap**: the VM has 1 GB of RAM. Swap keeps a spike from turning into an OOM kill mid-test; `vm.swappiness=10` keeps it a safety net rather than working memory.
+4. **2 GB swap**: the VM has 4 GB of RAM (it was set up with 1 GB, ADR-048). Swap keeps a spike from turning into an OOM kill mid-test; `vm.swappiness=10` keeps it a safety net rather than working memory.
 5. **sysctl** (`/etc/sysctl.d/99-breakpoint.conf`):
    - Every outgoing TCP connection holds a local *ephemeral port*. After a connection closes, the side that closed it keeps the port in `TIME_WAIT` for 60 s, so that late packets of the old connection can't be mistaken for a new one.
    - A load generator opens many connections to one destination (`ip:port`), so the default port range 32768–60999 (~28k ports) can run out: `connect()` then fails with *Cannot assign requested address* (`EADDRNOTAVAIL`).
@@ -113,7 +113,7 @@ On `main`, the `DeployAgent` stage does the same without SSH: it starts the VM (
 3. Check that the job can use `sudo` without a password, as `deploy.sh` needs root: `sudo -n true && echo ok`. Azure VMs grant this to the admin user by default.
 4. On the first pipeline run, permit the pipeline to use the environment (Azure DevOps asks once).
 
-Trade-off (§14.3): this deployment agent runs on the load VM and takes about 100–150 MB of its 1 GB. It is idle while a test runs, and `deploy.sh` waits for an active run anyway.
+Trade-off (§14.3): this deployment agent runs on the load VM and takes about 100–150 MB of its 4 GB. It is idle while a test runs, and `deploy.sh` waits for an active run anyway.
 
 Check it: `systemctl status 'vsts.agent.*'` on the VM; the environment shows the VM as online.
 

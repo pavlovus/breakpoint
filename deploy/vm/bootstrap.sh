@@ -57,7 +57,7 @@ install -d -m 0755 /etc/systemd/journald.conf.d
 install -m 0644 "$HERE/99-breakpoint-journald.conf" /etc/systemd/journald.conf.d/99-breakpoint.conf
 systemctl restart systemd-journald
 
-log "Swap: 2 GB (1 GB of RAM)"
+log "Swap: 2 GB"
 if ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
   if [[ ! -f /swapfile ]]; then
     fallocate -l 2G /swapfile

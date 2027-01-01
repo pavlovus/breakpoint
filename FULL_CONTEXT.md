@@ -1,6 +1,6 @@
 # Breakpoint — FULL CONTEXT (single source of truth)
 
-> **Status:** v1.11 — 2026-12-29. **Phase B code done on branch `feat/phase-b`, not merged or deployed yet** (§19.3); open: the migration identity in Azure, incident drill + postmortem, README video. **M1–M5 done**, the known Phase A gaps closed in code (§19.3): both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
+> **Status:** v1.12 — 2026-12-29. **Phase B code merged into `main`** (PR #3, #4; §19.3), **not deployed yet**: the `breakpoint` database used up its free vCore-seconds for December and is paused until 2027-01-01 00:00 UTC, so the migrations could not run. Open: that deployment, the migration identity in Azure, incident drill + postmortem, README video. **M1–M5 done**, the known Phase A gaps closed in code (§19.3): both apps deployed by the Azure DevOps pipeline (with an approval on `production`) and healthy; in production the Slowshop target is verified, the agent on `vm-bp-agent-01` runs scenarios end to end, and a run is watched live and ends in a report that shows the capacity point (§19.3). M5 done: the pipeline deploys the agent to the VM and its performance gate fails on Slowshop's demo regression and passes without it; baselines, the telemetry link, share links, alerts, KQL pack, runbooks and README are in production or in the repo (§19.3). **All Azure + Azure DevOps infrastructure is provisioned** (§13.6); remaining infra tasks are in §13.7.
 > **Owner:** Pavlo Vus
 > **Working title:** *Breakpoint* — "find where your app breaks before your users do". Check for name conflicts before making the repo public (§24).
 > **Rule #1:** This file is the single source of truth. If a decision changes during development, **change this file first** (and add a row to the Decision Log, §22), then change the code.
@@ -12,7 +12,7 @@
 ### 0.1 For me (Pavlo)
 - Keep this file at the repo root. Create a short `CLAUDE.md` next to it with one line: *"Read `FULL_CONTEXT.md` fully before doing anything. It is the source of truth. Follow its working agreement (§0.2)."*
 - Before each Claude Code session: tell it which milestone/task ID (§19) to work on.
-- After each milestone: update the **Progress tracker** (§19.3), the **Decision Log** (§22) and the **Learning notes** (§21.4).
+- After each milestone: update the **Progress tracker** (§19.3) and the **Decision Log** (§22).
 - I must be able to explain **every** line that ends up in `main`. This project exists to close real skill gaps, not to look busy.
 
 ### 0.2 Working agreement for Claude Code
@@ -151,6 +151,7 @@ Acceptance criteria marked **[T]** must have an automated test.
 - AC6 [T] (F-22, ADR-054) With `Registration__Enabled=true`: `POST /api/auth/register { email }` sends a link (same answer whether or not the address has an account; one message per address in 5 min, a daily total, a per-IP limit), `POST /api/auth/register/complete { token, displayName, password }` creates the account and signs in. The token (24 h, encrypted, after the `#` of the link) holds the address; nothing is stored before the link is used. The API refuses to start half configured.
 - AC7 [T] (F-22) Admin disables/enables an account (`POST /api/admin/users/{id}/disable|enable`, not the own one): active runs stop and CI tokens fail at once, sessions end within a minute, the data stays.
 - AC8 [T] (F-22) Quotas (`Quotas__*`): 20 projects per user, 20 targets and 50 scenarios per project → 409. The daily run quota counts audit entries, so deleting a project does not reset it.
+- AC9 [T] (ADR-064) Forgotten password: a link with a one-time token opens `/reset-password`, where its holder chooses a new password; sessions end within a minute, a lockout after wrong passwords ends, a disabled account stays disabled. With `Email__SmtpHost` set people ask for the link themselves (`POST /api/auth/password-reset { email }`, 1 h, always 202 whether or not the address has an account); an Admin can always make one (`POST /api/admin/users/{id}/password-reset-link`, 24 h, shown once, audited).
 
 ### FR-02 Projects & isolation
 - AC1 A User owns projects; a project contains targets, scenarios, runs, CI tokens.
@@ -446,6 +447,7 @@ A deliberately simple ASP.NET Core API with its own free Azure SQL DB and its ow
 GET    /api/auth/antiforgery                      (sets the readable XSRF-TOKEN cookie; SPA echoes it in X-XSRF-TOKEN)
 POST   /api/auth/login | /api/auth/logout        GET /api/auth/me
 GET    /api/auth/register → { enabled }           POST /api/auth/register   POST /api/auth/register/complete   (F-22; 404 while closed)
+GET    /api/auth/password-reset → { byEmail }     POST /api/auth/password-reset (404 without email)   POST /api/auth/password-reset/complete   (ADR-064)
 GET    /api/projects                              POST /api/projects       GET/PUT/DELETE /api/projects/{id}
 GET    /api/projects/{id}/targets                 POST /api/projects/{id}/targets
 GET    /api/targets/{id}                          POST /api/targets/{id}/verify   DELETE /api/targets/{id} (409 if scenarios use it)
@@ -470,6 +472,7 @@ GET    /api/projects/{id}/ci-tokens               POST .../ci-tokens   DELETE /a
 **Admin**
 ```
 GET/POST /api/admin/users GET /api/admin/projects (read-only, FR-02 AC3)   POST /api/admin/users/{id}/disable|enable
+POST /api/admin/users/{id}/password-reset-link → { token, expiresAt } (shown once; 409 while disabled)
 GET/POST /api/admin/agents     POST /api/admin/agents/{id}/rotate|disable
 POST /api/admin/kill-switch { enabled }                   GET /api/admin/audit?page=
 ```
@@ -628,9 +631,9 @@ Safety__MaxVirtualUsers=200
 Safety__MaxRequestsPerSecond=300
 Safety__MaxDurationSeconds=600
 Safety__MaxRunsPerUserPerDay=20
-Registration__Enabled=false            # true needs the next four (ADR-054)
-Registration__PublicUrl=https://<this site>
-Email__SmtpHost=…  Email__From=…       # any provider's submission endpoint, port 587 + STARTTLS
+Registration__Enabled=false            # true needs the email settings (ADR-054)
+Email__SmtpHost=…  Email__From=…       # optional (ADR-064); any provider's submission endpoint, port 587 + STARTTLS
+Email__PublicUrl=https://<this site>   # needed with SmtpHost: where the links in the messages point
 Email__User=…      Email__Password=@Microsoft.KeyVault(...)
 Agents__HeartbeatTimeoutSeconds=30
 ```
@@ -643,9 +646,8 @@ Options classes with `ValidateDataAnnotations().ValidateOnStart()` — fail fast
 - **Azure Free Trial: $200 for 30 days (created 2026-12-08, ends ~2027-01-07), spending limit ON** (ADR-014). Nothing is charged beyond the credit; services are disabled after the trial unless upgraded.
 - Monthly run-rate (Sweden Central, retail prices checked 2026-12-09 via the Azure Retail Prices API): 2× B1 plans ≈ $26; VM `Standard_B2ats_v2` $0.00972/h ≈ **$7** if running 24/7 (+ Standard public IP ≈ $3–4, 30 GB StandardSSD ≈ $2–3); SQL free; storage/logs ≈ $1–3 → **≈ $40/month**, well inside the trial credit. Since 2026-12-29 the VM is `Standard_D2ls_v5` (ADR-048): ≈ $66 if running 24/7, so ≈ **$100/month**, less with the nightly shutdown.
 - VM: **auto-shutdown at 23:00 UTC (01:00 Helsinki)** is configured; start it before working (`az vm start -g rg-coursesmith-prod -n vm-bp-agent-01`); deallocate when idle for days. (Extension E6: control plane starts/stops the VM on demand.)
-- If 1 GB RAM turns out too small for the agent: resize to `Standard_B2als_v2` (2 vCPU / 4 GB, $0.0389/h ≈ $28/month) — one command, VM restarts (ADR-028).
+- To save cost, go back to `Standard_B2ats_v2` (1 GB) when the region has capacity for it again (ADR-048); check the agent's memory at cap load then (§24).
 - Log Analytics cap 0.1 GB/day; Slowshop telemetry sampling on during load tests (load tests generate a lot of request telemetry — set `SamplingRatio` explicitly, document it).
-- Budget alert $25/$50 in Cost Management once available (new subscriptions can take up to ~48 h).
 - **Decided 2026-12-29 (ADR-049): no upgrade to pay-as-you-go now.** Before ~2027-01-07: finish the work, take screenshots, record a video, rebuild the README around them, write a LinkedIn post. The project is brought back when there is a need for it.
 
 ### 13.6 Provisioned state (REAL — created 2026-12-08/09 via Azure CLI in Cloud Shell + portal)
@@ -731,7 +733,6 @@ az role assignment create --assignee-object-id <mi> --assignee-principal-type Se
 - [x] **M3:** VM bootstrap (cloud-init / runbook §14.2): .NET 10 runtime, `bpagent` user, systemd unit, sysctl/limits, ufw, nftables IMDS block, **2 GB swap (important with 1 GB RAM)** — applied with `deploy/vm/bootstrap.sh` (2026-12-12).
 - [x] **M5:** Azure DevOps Environment `agents` with the VM registered as a resource; Environment `production` with approval (2026-12-14).
 - [x] **M5:** action group `ag-breakpoint` + alerts (§16.3): created with `scripts/ops/create-alerts.sh` (`ALERT_EMAIL` from the environment), action group tested from the portal (2026-12-14).
-- [ ] Budget alert ($25/$50) when Cost Management becomes available.
 - [x] Phase B: Bicep mirroring §13.6 (2026-12-29, §13.3).
 - [ ] Phase B: create the separate migration principal (`docs/runbooks/migration-identity.md`).
 
@@ -830,7 +831,6 @@ Created by `scripts/ops/create-alerts.sh` (idempotent: an existing rule is left 
 2. **Control plane HTTP 5xx > 5 in 5 min** *(MUST)*: metric alert on `app-breakpoint-pv7002` `Http5xx` (total, 5 min window, every 1 min).
 3. **Run lost its agent** *(SHOULD)*: scheduled query every 15 min (`docs/kql/agent-lost.kql`): any log with `Reason = AgentLost`.
 4. Availability test on `/health/live` *(SHOULD)*: **not created**. Standard tests are billed per execution; the App Service health check on `/health/live` and alert 2 cover the same failure for free (ADR-042).
-5. Budget alerts. *(when Cost Management is available)*
 
 ### 16.4 KQL pack (`docs/kql/`)
 - Platform (`appi-coursesmith-prod`): `runs-by-verdict.kql`, `ingest-latency.kql`, `agent-heartbeat.kql`, `agent-offline.kql` (alert 1), `agent-lost.kql` (alert 3), `platform-metrics.kql`, `agent-health.kql`, `failed-requests.kql`, `trace-by-id.kql`.
@@ -945,7 +945,7 @@ Daily constraint: keep 1–2 h/day for interview preparation (Bitville second in
 | M4 Live view + report | ✅ | 2026-12-13: T4.1–T4.3 done; 381 .NET + 48 web tests green (incl. the hub's owner check over a real WebSocket, the real agent's `finished` storing the report, and the page re-reading the series when a run ends). Prod: deployed by the pipeline (migration `AddRunSummaries`); SignalR runs over WebSockets through App Service B1 (101, `RunPoint` every second, status changes without a reload); DoD met: a ramp run against Slowshop `/api/products/search?q=bamboo` (360 s → 200 VUs, think time 1 s, p95 < 500 ms, errors ≤ 1 %) broke at ~90 s (~50 VUs) into request timeouts, the report shows the capacity point, and its totals (requests, errors, seconds, peak VUs) match the chart data. For the demo: 300 s → 80 VUs puts the break mid-run instead of spending most of it on timeouts |
 | M5 CI gate + polish + ops | ✅ | 2026-12-14: **T5.1 code done** — CI tokens (table, create/list/revoke + UI tab), CI scheme (owner narrowed to one project), `/api/ci/runs` start/poll/cancel, `scripts/perf-gate.sh` (tested as a process against the real response records), pipeline stages `DeployAgent` (VM start + Environment `agents`) and `PerfGate`, parameter `slowshopRegression`; runbook `docs/runbooks/perf-gate.md`; 404 .NET + 52 web tests green. **T5.2 done** — baseline per scenario + comparison page (whole run and per step, > 10 % regressions flagged; ADR-039), App Insights link from an ended run to the target's portal Logs for its window (resource id on the target; ADR-040), share links (`/r/{token}`, hashed 256-bit token, one active per run, public allow-list view, token redacted from request telemetry; ADR-041); 447 .NET + 64 web tests green. **T5.3 done (code/docs)** — alerts scripted (`scripts/ops/create-alerts.sh`: agent offline edge-triggered with the nightly shutdown muted, 5xx metric alert, AgentLost; ADR-042), new structured logs for run end (verdict, trigger) and agent-restart AgentLost, KQL pack (9 queries, `docs/kql/`), `docs/runbooks/incident.md`, `docs/slowshop-bottlenecks.md` (its measured-results table is filled from real runs); 449 .NET + 64 web tests green. Production steps listed then: register the VM in Environment `agents`, set `BreakpointCiToken`/`PerfGateScenarioId`, push, demo fail/pass (FR-10 AC5); set the Slowshop App Insights resource id and check the link (§24); run `create-alerts.sh` and test the action group; run each KQL file once against real data; the incident drill (§16.5). **T5.4:** README written (§21.3 outline, Mermaid architecture diagram, links to every doc) + `docs/load-model.md`; then left: GIF/screenshots of a live run and the shared demo report link (placeholders commented out in the README), demo data in production (2 baseline runs, 1 failed CI run), then the demo script (§21.1) twice end to end (M5 DoD). **Production (2026-12-14):** VM registered in Environment `agents`, `BreakpointCiToken` (secret) and `PerfGateScenarioId` set; the pipeline starts the VM, deploys the agent and runs the gate. First gate runs failed on `ErrorRatePercent = 100` for a configuration reason: the scenario's step had **Expected status 500** since M2, so every HTTP 200 counted as an error (M3/M4 never looked at its verdict); cleared, profile kept as is (ADR-043). Gate demo: without the regression **Passed** (p95 294.1 ms, 0 % errors, ~95 req/s at ~56 VUs); with `slowshopRegression` p95 587.8 ms → **Failed** on `P95LatencyMs` (FR-10 AC5). Slowshop App Insights resource id set on its target, the telemetry link opens Logs; alerts created and the action group tested. **M5 done.** Not in the repo yet: the README's GIF and shared demo report link (still commented placeholders) and the measured table of `docs/slowshop-bottlenecks.md`; the incident drill stays M5-or-Phase-B (§16.5) |
 | Phase A gaps | ✅ | 2026-12-29, branch `feat/close-phase-a-gaps`: security headers (ADR-045), F-18 secret headers (ADR-046), histogram retention (ADR-047), admin pages + kill switch in the header (§12.1), user creation audited, §17 checklist passed, §6.4 synced with the repo. 470 .NET + 81 web tests green; one API integration test failed once in one of three full passes and could not be reproduced (name not captured: a test that queues a second run right after a completed one). Checked in a browser against a local API, agent and Slowshop: no CSP violations, live charts over `wss:`, a stopped run and a refused start. **Deployed** 2026-12-29 (PR #2): pipeline green including `DeployAgent` and `PerfGate`, CSP and HSTS present on production. The test that failed once was found (two runs with the same `QueuedAt` were claimed in a random order) and fixed, and so was a real bug it hinted at: a claim that skipped a locked run marked the queue empty, so that run waited for the next signal. **Still to check by hand:** the sign-in on production and the first retention pass after a run |
-| Phase B items | in progress | 2026-12-29, branch `feat/phase-b`: F-16 (ADR-050), F-19 (ADR-051), F-17 (ADR-052), F-21, F-23 (ADR-053), F-22 (ADR-054), F-20 (ADR-055), FR-09 AC3 (ADR-056), step limits (ADR-057), live sharing (ADR-058), HTTP/2 (ADR-059), generated API types (ADR-060), Playwright E2E and accessibility pass (ADR-061), Bicep (ADR-062), migration identity prepared (ADR-063) |
+| Phase B items | code merged (PR #3), deployment waits for the free SQL limit (2027-01-01) | 2026-12-29, branch `feat/phase-b`: F-16 (ADR-050), F-19 (ADR-051), F-17 (ADR-052), F-21, F-23 (ADR-053), F-22 (ADR-054), F-20 (ADR-055), FR-09 AC3 (ADR-056), step limits (ADR-057), live sharing (ADR-058), HTTP/2 (ADR-059), generated API types (ADR-060), Playwright E2E and accessibility pass (ADR-061), Bicep (ADR-062), migration identity prepared (ADR-063), password reset (ADR-064, branch `feat/password-reset`) |
 
 ### 19.4 Phase B (after the interview, ~1–2 weeks part-time)
 ~~F-16 value extraction~~ (code done 2026-12-29), ~~F-17 DNS TXT~~ (code done 2026-12-29), ~~F-18 encrypted secret headers~~ (done 2026-12-29), ~~F-19 open model (+ coordinated omission correction)~~ (code done 2026-12-29), ~~F-20 agent telemetry + custom metrics and spans~~ (code done 2026-12-29), ~~F-21 trend chart~~ (code done 2026-12-29), ~~F-22 open registration + quotas~~ (code done 2026-12-29; closed in production), ~~F-23 report export~~ (code done 2026-12-29), separate migration principal (prepared 2026-12-29, to be created in Azure), ~~Bicep (`what-if` = no changes)~~ (done 2026-12-29), ~~Playwright E2E in pipeline~~ (code done 2026-12-29), incident drill + postmortem, ~~accessibility pass (axe)~~ (code done 2026-12-29), README video.
@@ -1009,18 +1009,7 @@ For a non-technical interviewer stop after step 5 and offer the rest.
 ### 21.3 README outline (public)
 Title + one-line pitch → live demo link + shared demo report link → GIF of a live run → what it does (4 bullets) → architecture diagram → tech stack → **safety design** (verification, SSRF, caps, ROE) → load model & accuracy (closed model, coordinated omission, accuracy test results) → CI/CD & performance gate → infrastructure & Linux agent → observability → testing → Slowshop bottlenecks (what telemetry showed, fixes) → limitations & trade-offs → roadmap (§20) → **"How this was built"**: personal project, Dec 2026, AI-assisted development (Claude Code) under explicit review rules; all code reviewed and understood by me.
 
-### 21.4 Learning notes (fill in during development)
-- [ ] C#: `async/await`, `Task` vs `ValueTask`, `CancellationToken` linking, `Channel<T>`, `Interlocked`, `Stopwatch.GetTimestamp`, `Span<T>` basics, records, nullable reference types
-- [ ] .NET networking: `HttpClient`/`SocketsHttpHandler` lifetime, connection pooling, `ConnectCallback`, HTTP/1.1 vs HTTP/2, DNS caching, TLS handshake cost
-- [ ] ASP.NET Core: middleware order, auth schemes (cookie + custom bearer + agent), policies, antiforgery, rate limiting, SignalR groups and auth, BackgroundService + `IServiceScopeFactory`, Options validation
-- [ ] EF Core: global query filters, concurrency tokens, upsert patterns, `ExecuteUpdate`, JSON columns, migrations & bundles
-- [ ] Performance concepts: percentiles, histograms (HDR), Little's law, closed vs open model, coordinated omission, saturation, thread-pool starvation, N+1
-- [ ] Security: SSRF + DNS rebinding, IMDS, token hashing & constant-time compare, CSRF vs bearer auth
-- [ ] Azure: App Service (Linux) + WebSockets + health check, managed identity, Azure SQL free offer & Entra auth, App Insights/KQL, alerts, VM + NSG
-- [ ] Azure DevOps: stages/jobs/deployment jobs, Environments with VM resources, approvals, secret variables, workload identity service connections
-- [ ] Linux: systemd units & hardening, `LimitNOFILE`, sysctl network tuning, `ss`, journald, ufw/nftables, cloud-init
-
-### 21.5 The Azure / DevOps setup in plain words (interview-ready)
+### 21.4 The Azure / DevOps setup in plain words (interview-ready)
 **Honesty line:** the base infrastructure was provisioned with Azure CLI in Cloud Shell together with an AI assistant (I logged in and approved everything); I can explain every decision.
 
 **Big picture:** browser → control plane (App Service) → SQL (runs, metrics), Blob (keys), App Insights (telemetry). A Linux VM runs the load agent, which pulls jobs from the control plane and sends load to Slowshop (separate App Service plan) — the system under test with its own database and telemetry. Azure DevOps builds, deploys everything (including the agent to the VM) and runs a performance gate.
@@ -1033,7 +1022,7 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 
 ---
 
-## 22. Decision Log (ADR summaries; full ADRs in `docs/adr/`)
+## 22. Decision Log (the ADRs; there are no separate files)
 
 | ID | Date | Decision | Alternatives considered | Reason |
 |---|---|---|---|---|
@@ -1099,6 +1088,9 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | ADR-061 | 2026-12-29 | E2E: a shell script starts a throwaway SQL Server container and the API, one Playwright test starts the agent and Slowshop and walks through the product; `@axe-core/playwright` (MPL-2.0, dev only) checks each page. Session cookies are `SameAsRequest` in Development only | many small E2E tests with stubbed data; Docker Compose for the apps; Playwright for .NET; a manual accessibility checklist only | the unit and integration tests cover the parts, this one covers that they fit together, for one minute of build time; starting Slowshop from the test lets it publish the real token, so the verification is real too; the test found that signing in failed over the Vite dev server's http, which nothing else runs |
 | ADR-062 | 2026-12-29 | Bicep mirrors the existing resources, one module per concern; checked with a read-only `what-if` by hand, not deployed by the pipeline. App settings stay outside | Deployment Stacks; generated templates (`az group export`); deploying the infrastructure in the pipeline | an export is unreadable and full of read-only values; the trial ends in January 2027 (ADR-049), so the files serve to rebuild the environment later, and a deployment now could only break a working one; managing app settings would overwrite what the pipeline and the owner set |
 | ADR-063 | 2026-12-29 | Migrations get an identity of their own, with Reader in Azure and `db_ddladmin` + read/write in the databases; the deploying identity then loses its database users. A pipeline variable selects the connection, so the switch is one line | leaving both in one connection; migrating at app start | a leaked deployment connection would no longer reach the data, and a leaked migration connection could not replace the apps; the web apps must never get DDL rights (§7.3) |
+| ADR-064 | 2026-12-29 | Password reset with a stateless one-time link (Data Protection; account, expiry and security stamp). An administrator can always make one and pass it on; with SMTP configured people get it by email themselves. The email settings (`PublicUrl`, daily limit) moved from `Registration` to `Email`: having `Email__SmtpHost` is the switch. The answer to a request is always 202 and the message goes out after it | email only; an administrator types a new password; Identity's own token provider; signing in through the link | works in production today, without a mail provider, and the administrator never learns the password; the stamp changes with every password change and disable/enable, so a link works once with nothing stored; a synchronous send would reveal by its duration which addresses have accounts. Accepted: a lost message is only logged; CI tokens survive a reset (they are revoked separately). Replaces "No password reset yet" in ADR-054 |
+| ADR-065 | 2026-12-29 | The name stays "Breakpoint" | rename before showing the project | a portfolio project does not compete with the tools of the same name found in §24; a commercial product would need another name and a trademark search |
+| ADR-066 | 2026-12-29 | Production stays without a mail provider and with registration closed (confirms ADR-027) | Brevo's free SMTP plan (300 messages a day); Azure Communication Services | an administrator's link covers a forgotten password (ADR-064); open registration would give strangers the only agent and the free SQL allowance, which one busy day in December more than half used up. To change it: the `Email__*` settings, then `Registration__Enabled` |
 
 *(Add new rows whenever a decision changes. Never delete old rows — mark them "Superseded by ADR-0xx".)*
 
@@ -1115,11 +1107,11 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 | Hosted parallelism not working | pipeline can't run | first pipeline in M1; fallback self-hosted agent on laptop |
 | Free SQL auto-pause → slow first requests | flaky smoke tests/demo | retries; warm-up before demo; no 24/7 pollers |
 | Telemetry volume during load tests | daily cap hit → no telemetry in the demo | sampling on Slowshop; no per-request agent telemetry; cap visible in runbook |
-| VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle; budget alert |
+| VM cost / forgotten VM | credit burn | auto-shutdown; deallocate when idle |
 | **Free Trial ends ~2027-01-07** | services disabled, demo link dead | decided (ADR-049): no PAYG; screenshots, video, README and a LinkedIn post before the deadline, revive when needed |
 | B1 Slowshop behaves differently day to day (noisy neighbours, cold starts) | inconsistent demo numbers | warm-up run before the demo; compare against baseline from the same day; mention variability honestly |
 | Scope too big for 5 days | half-finished demo | MUST list is the product; SHOULDs are optional; freeze Mon 18:00 |
-| Code generated faster than understood | weak interview answers | §0.2 review rules; learning notes; Tuesday read-through |
+| Code generated faster than understood | weak interview answers | §0.2 review rules; Tuesday read-through |
 | No direct e-learning domain fit with Bitville | weaker "I know your business" angle | story: consultancies maintaining client apps need exactly this before releases |
 
 ---
@@ -1134,9 +1126,9 @@ Title + one-line pitch → live demo link + shared demo report link → GIF of a
 - [x] Does `Authentication=Active Directory Default` work as-is on App Service with the chosen SqlClient version? → **Yes** (2026-12-12): the web apps reach SQL with their managed identities, and the migration bundles in `AzureCLI@2` with the service connection's federated credential.
 - [x] Hosted parallelism really runs (first pipeline) → yes (2026-12-12).
 - [x] F-14: does the generated portal link open Logs on the Slowshop App Insights with the query and the run's time span? (Format from the portal's share-link scheme, ADR-040; compare with "Copy link to query" if not.) → **Yes** (2026-12-14), from a run of "Slowshop smoke".
-- [ ] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README.
+- [x] Exact wording of the current Microsoft Cloud penetration testing rules of engagement regarding load tests of own resources — link in README. → Checked 2026-12-29 (<https://www.microsoft.com/en-us/msrc/pentest-rules-of-engagement>): "Performing Denial-of-service testing" and "automated testing that generates excessive traffic" are prohibited; "Generating traffic to test surge capacity within your applications" and "Simulating high traffic loads on your web application hosted on Azure" are encouraged. ADR-026 stands.
 - [x] GitHub vs Azure Repos → GitHub public (ADR-010).
-- [ ] Product name "Breakpoint" — conflicts with existing products? (working title)
+- [x] Product name "Breakpoint" — conflicts with existing products? (working title) → A web search on 2026-12-29 (not a trademark search) found: an open-source load/edge-case testing CLI of the same name (`padhisiddharth/breakpoint`, npm `breakpoint-tester`), a load-testing product feature (FlashPerf Breakpoint), BrowserStack's testing conference, several IT companies, and "breakpoint testing" as the common term for this kind of test (k6, Azure Load Testing). Fine for a portfolio project; a product would need another name. **Decided: the name stays** (ADR-065).
 - [x] Data Protection keys in production: on App Service they default to `%HOME%/ASP.NET/DataProtection-Keys` (persisted, shared storage) — verify after the first deploy that a restart keeps users signed in; otherwise add `PersistKeysToAzureBlobStorage` (§6.3) before the demo. → **Restart keeps users signed in** (2026-12-12); Blob persistence not needed for one instance (revisit with scale-out, E15).
 - [x] `Testcontainers.MsSql` on arm64 → works under Rosetta (M1/M2 integration tests run locally).
 - [x] OS/architecture of my laptop → macOS **arm64** (Apple Silicon). The `mcr.microsoft.com/mssql/server` image is x64-only → runs under Rosetta emulation in Docker Desktop (enable "Use Rosetta for x86_64/amd64 emulation").

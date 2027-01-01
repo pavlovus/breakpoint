@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Breakpoint.Api.Data;
 using Breakpoint.Api.Data.Entities;
 using Breakpoint.Api.Features.Auth;
+using Breakpoint.Api.Features.Email;
 using Breakpoint.Api.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -25,11 +26,12 @@ namespace Breakpoint.Api.Features.Registration;
 [AllowAnonymous]
 public sealed partial class RegistrationController(
     RegistrationOptions options,
+    EmailOptions emailOptions,
     UserManager<AppUser> users,
     SignInManager<AppUser> signIn,
     AppDbContext db,
     IEmailSender email,
-    RegistrationMailLimiter mailLimiter,
+    MailLimiter mailLimiter,
     IDataProtectionProvider protection,
     TimeProvider clock,
     ILogger<RegistrationController> logger) : ControllerBase
@@ -78,15 +80,15 @@ public sealed partial class RegistrationController(
 
         switch (mailLimiter.TryTake(address))
         {
-            case RegistrationMailLimiter.Decision.TooSoon:
+            case MailLimiter.Decision.TooSoon:
                 // Saying so would tell a stranger that somebody just registered with this address.
                 return Accepted();
-            case RegistrationMailLimiter.Decision.DailyLimit:
-                LogDailyLimit(options.MaxEmailsPerDay);
+            case MailLimiter.Decision.DailyLimit:
+                LogDailyLimit(emailOptions.MaxPerDay);
                 return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Too many registrations today. Try again tomorrow.");
         }
 
-        var site = options.PublicUrl!.TrimEnd('/');
+        var site = emailOptions.SiteUrl;
         var (subject, body) = await users.FindByEmailAsync(address) is null
             // After the #: the browser never sends that part, so the token stays out of server logs and Referer headers.
             ? ("Create your Breakpoint account",
