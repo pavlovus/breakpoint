@@ -1,5 +1,6 @@
 using Azure.Monitor.OpenTelemetry.AspNetCore;
 using OpenTelemetry.Instrumentation.AspNetCore;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
 namespace Breakpoint.Api.Infrastructure;
@@ -38,7 +39,10 @@ internal static class TelemetryExtensions
                 options.SamplingRatio = 1.0f;
                 options.TracesPerSecond = null;
             })
-            .WithMetrics(metrics => metrics.AddMeter(PlatformMetrics.MeterName))
+            .WithMetrics(metrics => metrics
+                .AddMeter(PlatformMetrics.MeterName)
+                // Connection pool details, mostly of the exporter itself: a large part of the daily cap, read by nobody (ADR-068).
+                .AddView("http.client.*", MetricStreamConfiguration.Drop))
             .WithTracing(tracing => tracing.AddSource(PlatformActivities.SourceName));
         return services;
     }
