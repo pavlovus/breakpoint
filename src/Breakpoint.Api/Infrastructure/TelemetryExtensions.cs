@@ -31,7 +31,13 @@ internal static class TelemetryExtensions
         services.AddOpenTelemetry()
             // service.name becomes the App Insights "cloud role name" (§16.1).
             .ConfigureResource(resource => resource.AddService("breakpoint-api"))
-            .UseAzureMonitor()
+            // Everything is kept. The default keeps 5 traces per second and drops the logs of the others, among them the
+            // one line that says how a run ended (ADR-067). One agent and a few people can't fill the daily cap.
+            .UseAzureMonitor(options =>
+            {
+                options.SamplingRatio = 1.0f;
+                options.TracesPerSecond = null;
+            })
             .WithMetrics(metrics => metrics.AddMeter(PlatformMetrics.MeterName))
             .WithTracing(tracing => tracing.AddSource(PlatformActivities.SourceName));
         return services;
